@@ -85,6 +85,8 @@ class MainActivity : Activity() {
    val target=Events.pet
    if(target!=null)target(r) else Toast.makeText(this,"पहले floating pet चालू करो।",Toast.LENGTH_SHORT).show()
   }
+  card("पेट की आवाज़")
+  toggle("टच पर हल्की आवाज़","touch_sound",true)
   card("अनलॉक ग्रीटिंग")
   toggle("अनलॉक पर पेट का हाय","unlock",true)
   toggle("बीप और आवाज़","unlock_sound",true)

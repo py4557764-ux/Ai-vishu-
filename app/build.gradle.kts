@@ -10,9 +10,9 @@ android {
   applicationId = if (sideBySide) "com.aivishu.pet.next" else "com.aivishu.pet"
   minSdk = 30
   targetSdk = 36
-  versionCode = 2
-  versionName = "1.1.0"
-  manifestPlaceholders["petLabel"] = if (sideBySide) "Vishu Pet 1.1" else "Vishu Pet"
+  versionCode = 3
+  versionName = "1.2.0"
+  manifestPlaceholders["petLabel"] = if (sideBySide) "Vishu Pet 1.2" else "Vishu Pet"
  }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
  kotlinOptions { jvmTarget = "17" }

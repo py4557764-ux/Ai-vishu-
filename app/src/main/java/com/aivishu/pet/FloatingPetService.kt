@@ -10,6 +10,7 @@ import android.os.*
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.media.SoundPool
 import android.provider.Settings
 import android.view.*
 import android.widget.*
@@ -44,6 +45,10 @@ class FloatingPetService: Service() {
  private var waitingForUnlock=false
  private var lastGreeting=-30_000L
  private var voice:MediaPlayer?=null
+ private var touchPool:SoundPool?=null
+ private var touchSample=0
+ private var touchReady=false
+ private var lastTouchSound=-1000L
  private lateinit var detector:GestureDetector
  private var tracker:VelocityTracker?=null
  private var dragging=false
@@ -70,6 +75,7 @@ class FloatingPetService: Service() {
   if(live)return START_NOT_STICKY
   sim=PetSim(density)
   sim.greet=true
+  prepareTouchSound()
   applyAppearance()
   bodyParams=overlay(dp(88),dp(100),false)
   body=PetDrawing(this)
@@ -82,8 +88,8 @@ class FloatingPetService: Service() {
   bodyParams.y=outsideBounds.top+sim.y.toInt()-bodyParams.height/2
   detector=GestureDetector(this,object:GestureDetector.SimpleOnGestureListener(){
    override fun onDown(e:MotionEvent)=true
-   override fun onSingleTapConfirmed(e:MotionEvent):Boolean { sim.onTap();return true }
-   override fun onDoubleTap(e:MotionEvent):Boolean { sim.onDoubleTap();return true }
+   override fun onSingleTapConfirmed(e:MotionEvent):Boolean { sim.onTap();playTouchSound();return true }
+   override fun onDoubleTap(e:MotionEvent):Boolean { sim.onDoubleTap();playTouchSound();return true }
    override fun onLongPress(e:MotionEvent){ sim.onLongPress();showMenu() }
   })
   if(runCatching{wm.addView(body,bodyParams)}.isFailure){stopSelf();return START_NOT_STICKY}
@@ -255,12 +261,33 @@ class FloatingPetService: Service() {
   }
   android.util.Log.i("VishuPet","reaction "+r.name)
  }
- private fun playGreeting(){
-  if(!prefs.getBoolean("unlock_sound",true))return
+ private fun soundAllowed():Boolean{
   val audio=getSystemService(AudioManager::class.java)
-  if(audio.ringerMode!=AudioManager.RINGER_MODE_NORMAL)return
-  val n=getSystemService(NotificationManager::class.java)
-  if(n.currentInterruptionFilter !in listOf(NotificationManager.INTERRUPTION_FILTER_ALL,NotificationManager.INTERRUPTION_FILTER_UNKNOWN))return
+  if(audio.ringerMode!=AudioManager.RINGER_MODE_NORMAL)return false
+  val filter=getSystemService(NotificationManager::class.java).currentInterruptionFilter
+  return filter==NotificationManager.INTERRUPTION_FILTER_ALL || filter==NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+ }
+ private fun prepareTouchSound(){
+  val attrs=AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+   .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+  touchPool=SoundPool.Builder().setMaxStreams(1).setAudioAttributes(attrs).build().apply{
+   setOnLoadCompleteListener{pool,id,status->
+    if(touchPool===pool && id==touchSample && status==0)touchReady=true
+   }
+   touchSample=load(this@FloatingPetService,R.raw.pet_plip,1)
+  }
+ }
+ private fun playTouchSound(){
+  if(!touchReady || !prefs.getBoolean("touch_sound",true) || !soundAllowed() || voice?.isPlaying==true)return
+  val now=SystemClock.elapsedRealtime()
+  if(now-lastTouchSound<400L)return
+  if((touchPool?.play(touchSample,.32f,.32f,1,0,1f)?:0)!=0){
+   lastTouchSound=now
+   android.util.Log.i("VishuPet","touch sound started")
+  }
+ }
+ private fun playGreeting(){
+  if(!prefs.getBoolean("unlock_sound",true) || !soundAllowed())return
   voice?.release();voice=null
   runCatching {
    val attrs=AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
@@ -353,6 +380,7 @@ class FloatingPetService: Service() {
  }
  override fun onDestroy(){
   live=false
+  touchReady=false;touchPool?.release();touchPool=null
   voice?.release();voice=null
   Events.pet=null;Events.appearance=null
   Choreographer.getInstance().removeFrameCallback(frame)

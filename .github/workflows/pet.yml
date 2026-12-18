@@ -89,6 +89,9 @@ jobs:
           "$ADB" shell dumpsys window windows > pet-results/windows.txt
           grep -E 'Window\{.*com.aivishu.pet' pet-results/windows.txt
           "$ADB" exec-out screencap -p > pet-results/home.png
+          "$ADB" shell input tap 96 189
+          sleep 1
+          "$ADB" logcat -d -s VishuPet | grep -F 'touch sound started'
           "$ADB" shell input swipe 96 189 96 189 850
           "$ADB" exec-out screencap -p > pet-results/menu.png
           "$ADB" shell input tap 96 189

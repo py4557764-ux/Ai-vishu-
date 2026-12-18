@@ -38,7 +38,7 @@ class PetService : Service() {
  val p = WindowManager.LayoutParams(size,size,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT).apply { gravity=Gravity.TOP or Gravity.START; x=30; y=180 }
  val prefs=PetPreferences(this)
  val kind=prefs.kind
- val v = TextView(this).apply { text=kind.face; textSize=32f; gravity=Gravity.CENTER; background=GradientDrawable().apply { setColor(0xDD18354A.toInt()); cornerRadius=size/2f } }
+ val v = PetView(this,kind).apply { text=kind.face; contentDescription=kind.label }
  val gestures=GestureDetector(this,object:GestureDetector.SimpleOnGestureListener(){
  override fun onDown(e:MotionEvent)=true
  override fun onSingleTapConfirmed(e:MotionEvent):Boolean {

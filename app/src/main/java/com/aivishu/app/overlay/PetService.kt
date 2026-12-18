@@ -12,6 +12,16 @@ import kotlin.math.abs
 import com.aivishu.app.pet.*
 
 class PetService : Service() {
+ private var registered=false
+ private val events=object:android.content.BroadcastReceiver(){
+ override fun onReceive(context:android.content.Context?,intent:Intent?){
+ val v=pet ?: return
+ val prefs=PetPreferences(this@PetService)
+ v.text=if(intent?.action==Intent.ACTION_USER_PRESENT) "👋" else "💬"
+ if(prefs.sound) sounds.tap(prefs.kind)
+ v.postDelayed({v.text=prefs.kind.face},1200)
+ }
+ }
  private val sounds by lazy { PetSounds() }
  private var pet: TextView? = null
  private lateinit var wm: WindowManager
@@ -39,8 +49,8 @@ class PetService : Service() {
  else -> true
  }
  }
- try { wm.addView(v,p); pet=v } catch(e: Exception) { stopSelf() }
+ try { wm.addView(v,p); pet=v; val filter=android.content.IntentFilter().apply { addAction(Intent.ACTION_USER_PRESENT); addAction("com.aivishu.app.PET_NOTIFICATION") }; if(android.os.Build.VERSION.SDK_INT>=33) registerReceiver(events,filter,android.content.Context.RECEIVER_NOT_EXPORTED) else registerReceiver(events,filter); registered=true } catch(e: Exception) { stopSelf() }
  return START_NOT_STICKY
  }
- override fun onDestroy() { pet?.let { runCatching { wm.removeView(it) } }; pet=null; sounds.release(); super.onDestroy() }
+ override fun onDestroy() { if(registered) unregisterReceiver(events); pet?.let { runCatching { wm.removeView(it) } }; pet=null; sounds.release(); super.onDestroy() }
 }

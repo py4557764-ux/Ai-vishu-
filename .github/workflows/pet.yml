@@ -92,7 +92,7 @@ jobs:
           "$ADB" shell input swipe 96 189 96 189 850
           "$ADB" exec-out screencap -p > pet-results/menu.png
           "$ADB" shell input tap 96 189
-          "$ADB" shell 'input motionevent DOWN 96 189; for x in 170 44 175 42 177 44 175 48 96; do input motionevent MOVE "$x" 189; done; input motionevent UP 96 189'
+          "$ADB" shell 'input motionevent DOWN 96 189; for x in 205 44 215 42 217 44 215 48 210 96; do input motionevent MOVE "$x" 189; sleep 0.05; done; input motionevent UP 96 189'
           "$ADB" exec-out screencap -p > pet-results/shake.png
           "$ADB" shell am force-stop com.aivishu.pet
           "$ADB" shell am start -W -n com.aivishu.pet/.MainActivity
@@ -105,29 +105,36 @@ jobs:
           "$ADB" logcat -d -s VishuPet | grep 'pet drag' || echo 'DRAG NEEDS REVIEW' | tee pet-results/drag-note.txt
           if ! "$ADB" logcat -d -s VishuPet | grep 'pet fling'; then echo 'FLING NEEDS REVIEW' | tee pet-results/gesture-note.txt; fi
           "$ADB" exec-out screencap -p > pet-results/flick.png
-          "$ADB" shell dumpsys battery unplug
-          sleep 0.5
-          "$ADB" shell dumpsys battery set level 12
-          sleep 0.6
-          "$ADB" logcat -d -s VishuPet | grep 'reaction LOW'
-          "$ADB" exec-out screencap -p > pet-results/battery-low.png
-          "$ADB" shell dumpsys battery set ac 1
-          sleep 0.6
-          "$ADB" logcat -d -s VishuPet | grep 'reaction CHARGE'
-          "$ADB" exec-out screencap -p > pet-results/charging.png
-          "$ADB" shell dumpsys battery reset
+          status=0
+          reaction() {
+            local name="$1" png="$2"
+            for t in {1..15}; do
+              if "$ADB" logcat -d -s VishuPet | grep -F "reaction $name"; then
+                "$ADB" exec-out screencap -p > "pet-results/$png.png"
+                return
+              fi
+              sleep 0.2
+            done
+            echo "MISSING $name" | tee -a pet-results/reactions.txt
+            status=1
+          }
+          "$ADB" shell cmd battery unplug -f
+          "$ADB" shell cmd battery set -f level 12
+          "$ADB" shell dumpsys battery > pet-results/battery-state-low.txt
+          reaction LOW battery-low
+          "$ADB" shell cmd battery set -f ac 1
+          "$ADB" shell dumpsys battery > pet-results/battery-state-charge.txt
+          reaction CHARGE charging
+          "$ADB" shell cmd battery reset -f
           "$ADB" shell cmd notification allow_listener com.aivishu.pet/.MessageListener
           sleep 1
           "$ADB" install -g fixture/build/outputs/apk/wa/debug/fixture-wa-debug.apk
           "$ADB" install -g fixture/build/outputs/apk/ig/debug/fixture-ig-debug.apk
           "$ADB" shell am start -W -n com.whatsapp/test.pet.fixture.Fixture
-          sleep 0.6
-          "$ADB" logcat -d -s VishuPet | grep 'reaction WHATSAPP'
-          "$ADB" exec-out screencap -p > pet-results/whatsapp.png
+          reaction WHATSAPP whatsapp
           "$ADB" shell am start -W -n com.instagram.android/test.pet.fixture.Fixture
-          sleep 0.6
-          "$ADB" logcat -d -s VishuPet | grep 'reaction INSTAGRAM'
-          "$ADB" exec-out screencap -p > pet-results/instagram.png
+          reaction INSTAGRAM instagram
+          exit "$status"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

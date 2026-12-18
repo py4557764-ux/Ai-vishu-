@@ -51,6 +51,7 @@ class FloatingPetService: Service() {
  private var outsideBounds=android.graphics.Rect()
  private val prefs by lazy { prefs() }
  private val closeMenuLater=Runnable{closeMenu()}
+ private val checkBattery=Runnable{readBattery(registerReceiver(null,IntentFilter(Intent.ACTION_BATTERY_CHANGED)))}
 
  override fun onBind(intent:Intent?):IBinder?=null
  override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
@@ -83,9 +84,15 @@ class FloatingPetService: Service() {
   live=true
   Events.pet={showReaction(it)}
   Events.appearance={applyAppearance()}
-  val filter=IntentFilter(Intent.ACTION_BATTERY_CHANGED)
-  if(Build.VERSION.SDK_INT>=33)registerReceiver(battery,filter,Context.RECEIVER_EXPORTED) else registerReceiver(battery,filter)
+  val filter=IntentFilter().apply{
+   addAction(Intent.ACTION_BATTERY_CHANGED)
+   addAction(Intent.ACTION_BATTERY_LOW)
+   addAction(Intent.ACTION_POWER_CONNECTED)
+   addAction(Intent.ACTION_POWER_DISCONNECTED)
+  }
+  val sticky=if(Build.VERSION.SDK_INT>=33)registerReceiver(battery,filter,Context.RECEIVER_EXPORTED) else registerReceiver(battery,filter)
   registered=true
+  readBattery(sticky)
   Choreographer.getInstance().postFrameCallback(frame)
   android.util.Log.i("VishuPet","overlay started")
   return START_NOT_STICKY
@@ -180,6 +187,7 @@ class FloatingPetService: Service() {
      val vx=if(fresh){if(preferSample)sampleVX else trackingX}else 0f
      val vy=if(fresh){if(preferSample)sampleVY else trackingY}else 0f
      sim.onDragEnd(vx,vy)
+     android.util.Log.i("VishuPet","pet release speed="+hypot(vx,vy).toInt()+" action="+e.actionMasked)
      if(hypot(vx,vy)>500f*density)android.util.Log.i("VishuPet","pet fling")
     }
     tracker?.recycle();tracker=null
@@ -190,18 +198,23 @@ class FloatingPetService: Service() {
  }
  private val battery=object:BroadcastReceiver(){
   override fun onReceive(c:Context?,i:Intent?){
-   if(i?.action!=Intent.ACTION_BATTERY_CHANGED)return
+   if(i?.action==Intent.ACTION_BATTERY_CHANGED)readBattery(i)
+   else {handler.removeCallbacks(checkBattery);handler.postDelayed(checkBattery,150L)}
+  }
+ }
+ private fun readBattery(i:Intent?){
+   if(i==null)return
    val level=i.getIntExtra(BatteryManager.EXTRA_LEVEL,-1)
    val scale=i.getIntExtra(BatteryManager.EXTRA_SCALE,100)
    if(level<0||scale<=0)return
    percent=100*level/scale
    val charging=i.getIntExtra(BatteryManager.EXTRA_PLUGGED,0)!=0
    val low=percent<=15
+   android.util.Log.i("VishuPet","battery state "+percent+" charging="+charging)
    if(charging && wasCharging==false && prefs.getBoolean("charge",true))showReaction(Reaction.CHARGE)
    if(!charging && low && !wasLow && prefs.getBoolean("low",true))showReaction(Reaction.LOW)
    wasCharging=charging
    wasLow=low && !charging
-  }
  }
  private fun showReaction(r:Reaction){
   if(!live)return
@@ -296,6 +309,7 @@ class FloatingPetService: Service() {
   badge?.let{runCatching{wm.removeView(it)}}
   if(::body.isInitialized)runCatching{wm.removeView(body)}
   if(::sim.isInitialized)sim.art=null
+  handler.removeCallbacks(checkBattery)
   if(registered)unregisterReceiver(battery)
   tracker?.recycle();tracker=null
   super.onDestroy()

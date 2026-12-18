@@ -29,12 +29,13 @@ class PetService : Service() {
  val prefs=PetPreferences(this)
  val kind=prefs.kind
  val v = TextView(this).apply { text=kind.face; textSize=32f; gravity=Gravity.CENTER; background=GradientDrawable().apply { setColor(0xDD18354A.toInt()); cornerRadius=size/2f } }
+ var lastTap=0L
  var sx=0f; var sy=0f; var ox=0; var oy=0
  v.setOnTouchListener { _, e ->
  when(e.actionMasked) {
  MotionEvent.ACTION_DOWN -> { sx=e.rawX; sy=e.rawY; ox=p.x; oy=p.y; true }
  MotionEvent.ACTION_MOVE -> { p.x=ox+(e.rawX-sx).toInt(); p.y=oy+(e.rawY-sy).toInt(); wm.updateViewLayout(v,p); true }
- MotionEvent.ACTION_UP -> { if(abs(e.rawX-sx)<12 && abs(e.rawY-sy)<12) { v.text=kind.happy; if(prefs.sound) sounds.tap(kind); v.animate().scaleX(1.15f).scaleY(1.15f).setDuration(120).withEndAction { v.animate().scaleX(1f).scaleY(1f).setDuration(180).start() }.start(); v.postDelayed({v.text=kind.face},900) }; true }
+ MotionEvent.ACTION_UP -> { if(abs(e.rawX-sx)<12 && abs(e.rawY-sy)<12) { val now=android.os.SystemClock.elapsedRealtime(); if(now-lastTap<350){lastTap=0; startActivity(Intent(this,com.aivishu.app.voice.VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))} else {lastTap=now}; v.text=kind.happy; if(prefs.sound) sounds.tap(kind); v.animate().scaleX(1.15f).scaleY(1.15f).setDuration(120).withEndAction { v.animate().scaleX(1f).scaleY(1f).setDuration(180).start() }.start(); v.postDelayed({v.text=kind.face},900) }; true }
  else -> true
  }
  }

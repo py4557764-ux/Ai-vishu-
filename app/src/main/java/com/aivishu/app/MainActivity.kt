@@ -33,6 +33,14 @@ class MainActivity : Activity() {
  layout.addView(Button(this).apply { text="Enable torch permission"; setOnClickListener { requestPermissions(arrayOf(android.Manifest.permission.CAMERA),10) } })
  layout.addView(Button(this).apply { text="Voice commands"; setOnClickListener { startActivity(Intent(this@MainActivity,com.aivishu.app.voice.VoiceActivity::class.java)) } })
  layout.addView(Button(this).apply { text="Notification access"; setOnClickListener { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } })
- setContentView(layout)
+ layout.addView(Button(this).apply { text="Gemini settings"; setOnClickListener {
+ val settings=com.aivishu.app.voice.KeyStoreSettings(this@MainActivity)
+ val fields=LinearLayout(this@MainActivity).apply { orientation=LinearLayout.VERTICAL; setPadding(24,12,24,12) }
+ val key=EditText(this@MainActivity).apply { hint="Gemini API key"; inputType=129; setText(settings.read()) }
+ val model=EditText(this@MainActivity).apply { hint="Model ID"; setText(settings.model) }
+ fields.addView(key);fields.addView(model)
+ android.app.AlertDialog.Builder(this@MainActivity).setTitle("Gemini • online AI").setMessage("Unrecognized voice commands will be sent to Gemini when a key is saved. Clear the key to disable.").setView(fields).setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_-> runCatching { settings.save(key.text.toString().trim());settings.model=model.text.toString().trim() }.onFailure { Toast.makeText(this@MainActivity,"Unable to save settings",Toast.LENGTH_SHORT).show() } }.show()
+ } })
+ setContentView(ScrollView(this).apply { addView(layout) })
  }
 }

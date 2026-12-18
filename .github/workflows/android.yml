@@ -24,3 +24,51 @@ jobs:
         with:
           name: AI-Vishu-debug
           path: app/build/outputs/apk/debug/*.apk
+
+      - name: Boot Android 16 and test floating pet
+        timeout-minutes: 13
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          MANAGER=$(find "$SDK/cmdline-tools" -name sdkmanager -type f | head -n 1)
+          AVD="$(dirname "$MANAGER")/avdmanager"
+          IMAGE="system-images;android-36;google_apis;x86_64"
+          if [ -e /dev/kvm ]; then sudo chmod a+rw /dev/kvm; ACCEL=on; else ACCEL=off; fi
+          "$MANAGER" "emulator" "platform-tools" "$IMAGE"
+          printf 'no\n' | "$AVD" create avd -n pet-test -k "$IMAGE" -f
+          mkdir -p pet-test-out
+          "$SDK/emulator/emulator" -avd pet-test -accel "$ACCEL" -no-window -no-snapshot -no-audio -gpu swiftshader_indirect -no-boot-anim -memory 2048 >pet-test-out/emulator.log 2>&1 &
+          ADB="$SDK/platform-tools/adb"
+          timeout 480 "$ADB" wait-for-device
+          for i in {1..100}; do [ "$("$ADB" shell getprop sys.boot_completed | tr -d '\r')" != 1 ] || break; sleep 3; done
+          [ "$("$ADB" shell getprop sys.boot_completed | tr -d '\r')" = 1 ]
+          "$ADB" shell wm size 720x1280
+          "$ADB" shell wm density 160
+          "$ADB" shell input keyevent 82
+          "$ADB" install app/build/outputs/apk/debug/app-debug.apk | tee pet-test-out/install.txt
+          "$ADB" shell appops set com.aivishu.app.motion SYSTEM_ALERT_WINDOW allow
+          "$ADB" shell am start -W -n com.aivishu.app.motion/com.aivishu.app.MainActivity
+          sleep 1
+          "$ADB" shell uiautomator dump
+          "$ADB" pull /sdcard/window.xml pet-test-out/launcher.xml
+          python3 -c 'import re,sys,xml.etree.ElementTree as E; a=next(n for n in E.parse("pet-test-out/launcher.xml").iter("node") if n.get("text")=="Enable floating pet"); x,y,w,h=map(int,re.findall(r"\d+",a.get("bounds"))); print((x+w)//2,(y+h)//2)' > pet-test-out/button.txt
+          read -r X Y < pet-test-out/button.txt
+          "$ADB" shell input tap "$X" "$Y"
+          "$ADB" shell input keyevent HOME
+          sleep 1
+          "$ADB" shell dumpsys window windows > pet-test-out/windows.txt
+          grep 'isOnScreen=true' pet-test-out/windows.txt | wc -l
+          grep -E 'Window\{.*com.aivishu.app.motion' pet-test-out/windows.txt
+          grep -E '(ty=APPLICATION_OVERLAY|ty=2038)' pet-test-out/windows.txt
+          "$ADB" exec-out screencap -p > pet-test-out/home.png
+          "$ADB" shell 'input motionevent DOWN 66 215; for pair in 94,216 121,229 137,253 144,280 137,307 121,332 94,346 66,347 39,333 18,307 11,280 18,252 39,229 66,215; do input motionevent MOVE ${pair%,*} ${pair#*,}; done; input motionevent UP 66 215; screencap -p /sdcard/spin.png'
+          "$ADB" pull /sdcard/spin.png pet-test-out/spin.png
+          sleep 1
+          "$ADB" shell 'input motionevent DOWN 66 215; input motionevent MOVE 70 280; input motionevent MOVE 76 410; input motionevent UP 76 410; screencap -p /sdcard/land.png'
+          "$ADB" pull /sdcard/land.png pet-test-out/land.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: AI-Vishu-Android-device-test
+          path: pet-test-out/

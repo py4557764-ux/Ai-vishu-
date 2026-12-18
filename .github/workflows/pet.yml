@@ -1,5 +1,8 @@
 name: Build and test Vishu Pet
 on: [push, workflow_dispatch]
+concurrency:
+  group: vishu-pet-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:

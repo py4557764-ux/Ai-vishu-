@@ -13,14 +13,64 @@ import com.aivishu.app.pet.*
 
 class PetService : Service() {
  private var registered=false
+ private val ui=android.os.Handler(android.os.Looper.getMainLooper())
+ private var speech:android.speech.tts.TextToSpeech?=null
+ private var greetingVoiceReady=false
+ private var lastGreetingAt:Long?=null
+ private var pendingHi:Runnable?=null
  private val events=object:android.content.BroadcastReceiver(){
- override fun onReceive(context:android.content.Context?,intent:Intent?){
- val v=pet ?: return
- val prefs=PetPreferences(this@PetService)
- v.text=if(intent?.action==Intent.ACTION_USER_PRESENT) "👋" else "💬"
- if(prefs.sound) sounds.tap(prefs.kind)
- v.postDelayed({v.text=prefs.kind.face},1200)
+  override fun onReceive(context:android.content.Context?,intent:Intent?){
+   val v=pet ?: return
+   val prefs=PetPreferences(this@PetService)
+   when(intent?.action){
+    Intent.ACTION_SCREEN_ON -> greet(prefs)
+    Intent.ACTION_SCREEN_OFF -> {
+     pendingHi?.let(ui::removeCallbacks)
+     pendingHi=null
+     speech?.stop()
+    }
+    Intent.ACTION_USER_PRESENT, "com.aivishu.app.PET_NOTIFICATION" -> {
+     val unlocked=intent.action==Intent.ACTION_USER_PRESENT
+     v.text=if(unlocked) "👋" else "💬"
+     // An unlock after a screen-on greeting must not play a second beep.
+     if(!unlocked && prefs.sound) sounds.tap(prefs.kind)
+     v.postDelayed({v.text=prefs.kind.face},1200)
+    }
+   }
+  }
  }
+ private fun prepareGreetingVoice(){
+  if(speech!=null) return
+  speech=android.speech.tts.TextToSpeech(applicationContext){status ->
+   ui.post {
+    val engine=speech ?: return@post
+    if(status!=android.speech.tts.TextToSpeech.SUCCESS) return@post
+    val offline=engine.voices.orEmpty().filter {
+     !it.isNetworkConnectionRequired && it.locale.language=="en" &&
+      "notInstalled" !in it.features.orEmpty()
+    }.sortedWith(compareByDescending<android.speech.tts.Voice>{it.locale.country=="IN"}.thenByDescending{it.quality})
+    greetingVoiceReady=offline.any { engine.setVoice(it)==android.speech.tts.TextToSpeech.SUCCESS }
+   }
+  }
+ }
+ private fun canPlayGreeting():Boolean {
+  val audio=getSystemService(android.media.AudioManager::class.java)
+  return audio.mode==android.media.AudioManager.MODE_NORMAL &&
+   audio.ringerMode==android.media.AudioManager.RINGER_MODE_NORMAL &&
+   audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)>0
+ }
+ private fun greet(prefs:PetPreferences){
+  if(!prefs.sound || !canPlayGreeting()) return
+  val now=android.os.SystemClock.elapsedRealtime()
+  if(lastGreetingAt?.let{now-it<3500L}==true) return
+  lastGreetingAt=now
+  sounds.tap(prefs.kind)
+  pendingHi?.let(ui::removeCallbacks)
+  pendingHi=Runnable {
+   pendingHi=null
+   if(pet!=null && greetingVoiceReady && PetPreferences(this).sound && canPlayGreeting())
+    speech?.speak("Hi",android.speech.tts.TextToSpeech.QUEUE_FLUSH,null,"aivishu-screen-on")
+  }.also { ui.postDelayed(it,175) }
  }
  private val sounds by lazy { PetSounds() }
  private var pet: TextView? = null
@@ -80,8 +130,8 @@ class PetService : Service() {
  if(!dragging) gestures.onTouchEvent(e)
  true
  }
- try { wm.addView(v,p); pet=v; val filter=android.content.IntentFilter().apply { addAction(Intent.ACTION_USER_PRESENT); addAction("com.aivishu.app.PET_NOTIFICATION") }; if(android.os.Build.VERSION.SDK_INT>=33) registerReceiver(events,filter,android.content.Context.RECEIVER_NOT_EXPORTED) else registerReceiver(events,filter); registered=true } catch(e: Exception) { stopSelf() }
+ try { wm.addView(v,p); pet=v; val filter=android.content.IntentFilter().apply { addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_USER_PRESENT); addAction("com.aivishu.app.PET_NOTIFICATION") }; if(android.os.Build.VERSION.SDK_INT>=33) registerReceiver(events,filter,android.content.Context.RECEIVER_NOT_EXPORTED) else registerReceiver(events,filter); registered=true; prepareGreetingVoice() } catch(e: Exception) { stopSelf() }
  return START_NOT_STICKY
  }
- override fun onDestroy() { if(registered) unregisterReceiver(events); pet?.let { runCatching { wm.removeView(it) } }; pet=null; sounds.release(); super.onDestroy() }
+ override fun onDestroy() { if(registered) unregisterReceiver(events); ui.removeCallbacksAndMessages(null); pendingHi=null; speech?.stop(); speech?.shutdown(); speech=null; greetingVoiceReady=false; pet?.let { runCatching { wm.removeView(it) } }; pet=null; sounds.release(); super.onDestroy() }
 }

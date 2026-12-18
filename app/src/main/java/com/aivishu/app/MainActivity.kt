@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.widget.*
+import com.aivishu.app.pet.*
 import com.aivishu.app.overlay.PetService
 
 class MainActivity : Activity() {
@@ -18,6 +19,17 @@ class MainActivity : Activity() {
  else startForegroundService(Intent(this@MainActivity, PetService::class.java))
  } })
  layout.addView(Button(this).apply { text = "Hide pet"; setOnClickListener { stopService(Intent(this@MainActivity, PetService::class.java)) } })
+ val prefs=PetPreferences(this)
+ val picker=Spinner(this)
+ picker.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,PetKind.values().map { it.face+" "+it.label })
+ picker.setSelection(prefs.kind.ordinal)
+ picker.onItemSelectedListener=object:AdapterView.OnItemSelectedListener {
+ override fun onNothingSelected(parent:AdapterView<*>?) {}
+ override fun onItemSelected(parent:AdapterView<*>?,view:android.view.View?,position:Int,id:Long) { prefs.kind=PetKind.values()[position] }
+ }
+ layout.addView(picker)
+ layout.addView(Switch(this).apply { text="Pet sounds"; isChecked=prefs.sound; setOnCheckedChangeListener { _,checked -> prefs.sound=checked } })
+ layout.addView(TextView(this).apply { text="Hide and enable the pet again to apply selection." })
  setContentView(layout)
  }
 }

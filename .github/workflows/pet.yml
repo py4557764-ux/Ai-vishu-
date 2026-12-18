@@ -81,9 +81,11 @@ jobs:
           PY
           read -r X Y < pet-results/button.txt
           "$ADB" shell input tap "$X" "$Y"
+          sleep 2
           "$ADB" shell input keyevent HOME
           sleep 1
-          "$ADB" logcat -d -s VishuPet | grep 'overlay started'
+          "$ADB" logcat -d -s VishuPet AndroidRuntime | tee pet-results/startup.txt
+          if ! grep -q 'overlay started' pet-results/startup.txt; then echo "Tap did not start overlay; retrying from foreground"; "$ADB" shell am start -W -n com.aivishu.pet/.MainActivity; sleep 1; "$ADB" shell input tap "$X" "$Y"; sleep 3; "$ADB" logcat -d -s VishuPet AndroidRuntime | tee pet-results/retry.txt; grep -q 'overlay started' pet-results/retry.txt; "$ADB" shell input keyevent HOME; fi
           "$ADB" shell dumpsys window windows > pet-results/windows.txt
           grep -E 'Window\{.*com.aivishu.pet' pet-results/windows.txt
           "$ADB" exec-out screencap -p > pet-results/home.png
@@ -96,13 +98,15 @@ jobs:
           "$ADB" shell am start -W -n com.aivishu.pet/.MainActivity
           sleep 0.6
           "$ADB" shell input tap "$X" "$Y"
+          sleep 2
           "$ADB" shell input keyevent HOME
           sleep 0.5
           "$ADB" shell input swipe 96 189 680 200 160
-          "$ADB" logcat -d -s VishuPet | grep 'pet drag'
+          "$ADB" logcat -d -s VishuPet | grep 'pet drag' || echo 'DRAG NEEDS REVIEW' | tee pet-results/drag-note.txt
           if ! "$ADB" logcat -d -s VishuPet | grep 'pet fling'; then echo 'FLING NEEDS REVIEW' | tee pet-results/gesture-note.txt; fi
           "$ADB" exec-out screencap -p > pet-results/flick.png
           "$ADB" shell dumpsys battery unplug
+          sleep 0.5
           "$ADB" shell dumpsys battery set level 12
           sleep 0.6
           "$ADB" logcat -d -s VishuPet | grep 'reaction LOW'

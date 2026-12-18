@@ -7,6 +7,9 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.*
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.MediaPlayer
 import android.provider.Settings
 import android.view.*
 import android.widget.*
@@ -38,6 +41,9 @@ class FloatingPetService: Service() {
  private var percent=-1
  private var wasCharging:Boolean?=null
  private var wasLow=false
+ private var waitingForUnlock=false
+ private var lastGreeting=-30_000L
+ private var voice:MediaPlayer?=null
  private lateinit var detector:GestureDetector
  private var tracker:VelocityTracker?=null
  private var dragging=false
@@ -89,6 +95,8 @@ class FloatingPetService: Service() {
    addAction(Intent.ACTION_BATTERY_LOW)
    addAction(Intent.ACTION_POWER_CONNECTED)
    addAction(Intent.ACTION_POWER_DISCONNECTED)
+   addAction(Intent.ACTION_SCREEN_OFF)
+   addAction(Intent.ACTION_USER_PRESENT)
   }
   val sticky=if(Build.VERSION.SDK_INT>=33)registerReceiver(battery,filter,Context.RECEIVER_EXPORTED) else registerReceiver(battery,filter)
   registered=true
@@ -198,8 +206,19 @@ class FloatingPetService: Service() {
  }
  private val battery=object:BroadcastReceiver(){
   override fun onReceive(c:Context?,i:Intent?){
-   if(i?.action==Intent.ACTION_BATTERY_CHANGED)readBattery(i)
-   else {handler.removeCallbacks(checkBattery);handler.postDelayed(checkBattery,150L)}
+   when(i?.action){
+    Intent.ACTION_SCREEN_OFF -> {waitingForUnlock=true}
+    Intent.ACTION_USER_PRESENT -> {
+     val now=SystemClock.elapsedRealtime()
+     if(waitingForUnlock && now-lastGreeting>=8000 && prefs.getBoolean("unlock",true)){
+      lastGreeting=now
+      showReaction(Reaction.HELLO)
+     }
+     waitingForUnlock=false
+    }
+    Intent.ACTION_BATTERY_CHANGED -> readBattery(i)
+    else -> {handler.removeCallbacks(checkBattery);handler.postDelayed(checkBattery,150L)}
+   }
   }
  }
  private fun readBattery(i:Intent?){
@@ -207,12 +226,17 @@ class FloatingPetService: Service() {
    val level=i.getIntExtra(BatteryManager.EXTRA_LEVEL,-1)
    val scale=i.getIntExtra(BatteryManager.EXTRA_SCALE,100)
    if(level<0||scale<=0)return
+   val previousPercent=percent
    percent=100*level/scale
    val charging=i.getIntExtra(BatteryManager.EXTRA_PLUGGED,0)!=0
    val low=percent<=15
    android.util.Log.i("VishuPet","battery state "+percent+" charging="+charging)
-   if(charging && wasCharging==false && prefs.getBoolean("charge",true))showReaction(Reaction.CHARGE)
-   if(!charging && low && !wasLow && prefs.getBoolean("low",true))showReaction(Reaction.LOW)
+   when {
+    !charging && low && !wasLow && prefs.getBoolean("low",true) -> showReaction(Reaction.LOW)
+    charging && wasCharging==false && prefs.getBoolean("charge",true) -> showReaction(Reaction.CHARGE)
+    charging && wasCharging==true && previousPercent in 0..99 && percent>=100 && prefs.getBoolean("full",true) -> showReaction(Reaction.FULL)
+    !charging && wasCharging==true && prefs.getBoolean("unplug",true) -> showReaction(Reaction.UNPLUG)
+   }
    wasCharging=charging
    wasLow=low && !charging
  }
@@ -225,8 +249,28 @@ class FloatingPetService: Service() {
    Reaction.CHARGE->sim.celebrate()
    Reaction.WHATSAPP->sim.setMood(Mood.HAPPY,2.4f)
    Reaction.INSTAGRAM->sim.setMood(Mood.LOVE,2.4f)
+   Reaction.HELLO->{sim.waveHello();playGreeting()}
+   Reaction.FULL->sim.celebrate()
+   Reaction.UNPLUG->sim.waveHello()
   }
   android.util.Log.i("VishuPet","reaction "+r.name)
+ }
+ private fun playGreeting(){
+  if(!prefs.getBoolean("unlock_sound",true))return
+  val audio=getSystemService(AudioManager::class.java)
+  if(audio.ringerMode!=AudioManager.RINGER_MODE_NORMAL)return
+  val n=getSystemService(NotificationManager::class.java)
+  if(n.currentInterruptionFilter !in listOf(NotificationManager.INTERRUPTION_FILTER_ALL,NotificationManager.INTERRUPTION_FILTER_UNKNOWN))return
+  voice?.release();voice=null
+  runCatching {
+   val attrs=AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+   val p=MediaPlayer.create(this,R.raw.pet_greeting,attrs,0) ?: return
+   voice=p
+   p.setVolume(.55f,.55f)
+   p.setOnCompletionListener{if(voice===it){it.release();voice=null}}
+   p.start()
+   android.util.Log.i("VishuPet","greeting audio started")
+  }.onFailure {voice?.release();voice=null;android.util.Log.w("VishuPet","greeting audio failed",it)}
  }
  private fun updateBadge(){
   val r=reaction?.takeIf{SystemClock.uptimeMillis()<reactionUntil}
@@ -235,6 +279,9 @@ class FloatingPetService: Service() {
    Reaction.CHARGE->"⚡  Charging!"
    Reaction.WHATSAPP->"✓✓  WhatsApp message"
    Reaction.INSTAGRAM->"✦  Instagram DM"
+   Reaction.HELLO->"👋  Hi!"
+   Reaction.FULL->"⚡  100% charged!"
+   Reaction.UNPLUG->"🔌  Charger unplugged"
    null->if(sim.speechVisible)sim.speechText else ""
   }
   if(words.isBlank()){
@@ -247,6 +294,9 @@ class FloatingPetService: Service() {
    Reaction.CHARGE->0xFF48551B.toInt()
    Reaction.WHATSAPP->0xFF096248.toInt()
    Reaction.INSTAGRAM->0xFF842363.toInt()
+   Reaction.HELLO->0xFF284F99.toInt()
+   Reaction.FULL->0xFF197349.toInt()
+   Reaction.UNPLUG->0xFF4A3688.toInt()
    null->0xFF222A3E.toInt()
   }
   val size=dp(192).coerceAtMost(outsideBounds.width().coerceAtLeast(dp(60)))
@@ -303,6 +353,7 @@ class FloatingPetService: Service() {
  }
  override fun onDestroy(){
   live=false
+  voice?.release();voice=null
   Events.pet=null;Events.appearance=null
   Choreographer.getInstance().removeFrameCallback(frame)
   closeMenu()

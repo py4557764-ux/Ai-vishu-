@@ -25,7 +25,7 @@ jobs:
           yes | "$MANAGER" --sdk_root="$SDK" --licenses >/dev/null || true
           "$MANAGER" --sdk_root="$SDK" "platforms;android-36" "build-tools;35.0.0"
       - name: Build private test fixture and pet
-        run: gradle :app:assembleDebug :fixture:assembleWaDebug :fixture:assembleIgDebug
+        run: gradle -PpetSideBySide=true :app:assembleDebug :fixture:assembleWaDebug :fixture:assembleIgDebug
       - uses: actions/upload-artifact@v4
         with:
           name: Vishu-Pet-APK
@@ -69,8 +69,8 @@ jobs:
           "$ADB" shell input keyevent 82
           "$ADB" install app/build/outputs/apk/debug/app-debug.apk | tee pet-results/install.txt
           grep -q Success pet-results/install.txt
-          "$ADB" shell appops set com.aivishu.pet SYSTEM_ALERT_WINDOW allow
-          "$ADB" shell am start -W -n com.aivishu.pet/.MainActivity
+          "$ADB" shell appops set com.aivishu.pet.next SYSTEM_ALERT_WINDOW allow
+          "$ADB" shell am start -W -n com.aivishu.pet.next/com.aivishu.pet.MainActivity
           "$ADB" shell uiautomator dump /sdcard/window.xml
           "$ADB" pull /sdcard/window.xml pet-results/settings.xml
           python3 - <<'PY' > pet-results/button.txt
@@ -85,7 +85,7 @@ jobs:
           "$ADB" shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME
           sleep 1
           "$ADB" logcat -d -s VishuPet AndroidRuntime | tee pet-results/startup.txt
-          if ! grep -q 'overlay started' pet-results/startup.txt; then echo "Tap did not start overlay; retrying from foreground"; "$ADB" shell am start -W -n com.aivishu.pet/.MainActivity; sleep 1; "$ADB" shell input tap "$X" "$Y"; sleep 3; "$ADB" logcat -d -s VishuPet AndroidRuntime | tee pet-results/retry.txt; grep -q 'overlay started' pet-results/retry.txt; "$ADB" shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME; fi
+          if ! grep -q 'overlay started' pet-results/startup.txt; then echo "Tap did not start overlay; retrying from foreground"; "$ADB" shell am start -W -n com.aivishu.pet.next/com.aivishu.pet.MainActivity; sleep 1; "$ADB" shell input tap "$X" "$Y"; sleep 3; "$ADB" logcat -d -s VishuPet AndroidRuntime | tee pet-results/retry.txt; grep -q 'overlay started' pet-results/retry.txt; "$ADB" shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME; fi
           "$ADB" shell dumpsys window windows > pet-results/windows.txt
           grep -E 'Window\{.*com.aivishu.pet' pet-results/windows.txt
           "$ADB" exec-out screencap -p > pet-results/home.png
@@ -94,8 +94,8 @@ jobs:
           "$ADB" shell input tap 96 189
           "$ADB" shell 'input motionevent DOWN 96 189; for x in 205 44 215 42 217 44 215 48 210 96; do input motionevent MOVE "$x" 189; sleep 0.05; done; input motionevent UP 96 189'
           "$ADB" exec-out screencap -p > pet-results/shake.png
-          "$ADB" shell am force-stop com.aivishu.pet
-          "$ADB" shell am start -W -n com.aivishu.pet/.MainActivity
+          "$ADB" shell am force-stop com.aivishu.pet.next
+          "$ADB" shell am start -W -n com.aivishu.pet.next/com.aivishu.pet.MainActivity
           sleep 0.6
           "$ADB" shell input tap "$X" "$Y"
           sleep 2
@@ -119,14 +119,17 @@ jobs:
             status=1
           }
           "$ADB" shell cmd battery unplug -f
+          reaction UNPLUG unplug
           "$ADB" shell cmd battery set -f level 12
           "$ADB" shell dumpsys battery > pet-results/battery-state-low.txt
           reaction LOW battery-low
           "$ADB" shell cmd battery set -f ac 1
           "$ADB" shell dumpsys battery > pet-results/battery-state-charge.txt
           reaction CHARGE charging
+          "$ADB" shell cmd battery set -f level 100
+          reaction FULL full
           "$ADB" shell cmd battery reset -f
-          "$ADB" shell cmd notification allow_listener com.aivishu.pet/.MessageListener
+          "$ADB" shell cmd notification allow_listener com.aivishu.pet.next/com.aivishu.pet.MessageListener
           sleep 1
           "$ADB" install -g fixture/build/outputs/apk/wa/debug/fixture-wa-debug.apk
           "$ADB" install -g fixture/build/outputs/apk/ig/debug/fixture-ig-debug.apk
@@ -134,6 +137,18 @@ jobs:
           reaction WHATSAPP whatsapp
           "$ADB" shell am start -W -n com.instagram.android/test.pet.fixture.Fixture
           reaction INSTAGRAM instagram
+          "$ADB" shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME
+          "$ADB" shell locksettings set-pin 2846
+          "$ADB" shell input keyevent 223
+          sleep 2
+          "$ADB" shell input keyevent 224
+          sleep 1
+          "$ADB" shell input swipe 360 1130 360 420 250
+          sleep 1
+          "$ADB" shell input text 2846
+          "$ADB" shell input keyevent 66
+          reaction HELLO hello
+          if ! "$ADB" logcat -d -s VishuPet | grep -F "greeting audio started"; then status=1; fi
           exit "$status"
       - uses: actions/upload-artifact@v4
         if: always()

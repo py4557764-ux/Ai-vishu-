@@ -140,18 +140,6 @@ jobs:
           reaction WHATSAPP whatsapp
           "$ADB" shell am start -W -n com.instagram.android/test.pet.fixture.Fixture
           reaction INSTAGRAM instagram
-          "$ADB" shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME
-          "$ADB" shell locksettings set-pin 2846
-          "$ADB" shell input keyevent 223
-          sleep 2
-          "$ADB" shell input keyevent 224
-          sleep 1
-          "$ADB" shell input swipe 360 1130 360 420 250
-          sleep 1
-          "$ADB" shell input text 2846
-          "$ADB" shell input keyevent 66
-          reaction HELLO hello
-          if ! "$ADB" logcat -d -s VishuPet | grep -F "greeting audio started"; then status=1; fi
           for sound in LOW CHARGE FULL UNPLUG WHATSAPP INSTAGRAM; do
             if ! "$ADB" logcat -d -s VishuPet | grep -F "reaction sound $sound"; then status=1; fi
           done
@@ -188,6 +176,20 @@ jobs:
           sleep 1
           "$ADB" logcat -d -s VishuPet | grep -F 'pet size=78'
           "$ADB" exec-out screencap -p > pet-results/size-small.png
+          "$ADB" shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME
+          "$ADB" shell locksettings set-disabled false
+          "$ADB" shell locksettings set-pin 2846
+          "$ADB" shell settings put secure lock_screen_lock_after_timeout 0
+          "$ADB" shell input keyevent 223
+          sleep 2
+          "$ADB" shell input keyevent 224
+          sleep 3
+          "$ADB" shell input swipe 360 1260 360 300 400
+          sleep 2
+          "$ADB" shell input text 2846
+          "$ADB" shell input keyevent 66
+          reaction HELLO hello
+          if ! "$ADB" logcat -d -s VishuPet | grep -F "greeting audio started"; then status=1; fi
           exit "$status"
       - uses: actions/upload-artifact@v4
         if: always()

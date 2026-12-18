@@ -39,15 +39,46 @@ class PetService : Service() {
  val prefs=PetPreferences(this)
  val kind=prefs.kind
  val v = TextView(this).apply { text=kind.face; textSize=32f; gravity=Gravity.CENTER; background=GradientDrawable().apply { setColor(0xDD18354A.toInt()); cornerRadius=size/2f } }
- var lastTap=0L
- var sx=0f; var sy=0f; var ox=0; var oy=0
- v.setOnTouchListener { _, e ->
- when(e.actionMasked) {
- MotionEvent.ACTION_DOWN -> { sx=e.rawX; sy=e.rawY; ox=p.x; oy=p.y; true }
- MotionEvent.ACTION_MOVE -> { p.x=ox+(e.rawX-sx).toInt(); p.y=oy+(e.rawY-sy).toInt(); wm.updateViewLayout(v,p); true }
- MotionEvent.ACTION_UP -> { if(abs(e.rawX-sx)<12 && abs(e.rawY-sy)<12) { val now=android.os.SystemClock.elapsedRealtime(); if(now-lastTap<350){lastTap=0; startActivity(Intent(this,com.aivishu.app.voice.VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))} else {lastTap=now}; v.text=kind.happy; if(prefs.sound) sounds.tap(kind); v.animate().scaleX(1.15f).scaleY(1.15f).setDuration(120).withEndAction { v.animate().scaleX(1f).scaleY(1f).setDuration(180).start() }.start(); v.postDelayed({v.text=kind.face},900) }; true }
- else -> true
+ val gestures=GestureDetector(this,object:GestureDetector.SimpleOnGestureListener(){
+ override fun onDown(e:MotionEvent)=true
+ override fun onSingleTapConfirmed(e:MotionEvent):Boolean {
+ v.text=kind.happy
+ if(prefs.sound) sounds.tap(kind)
+ v.animate().scaleX(1.15f).scaleY(1.15f).setDuration(120).withEndAction { v.animate().scaleX(1f).scaleY(1f).setDuration(180).start() }.start()
+ v.postDelayed({v.text=kind.face},900)
+ return true
  }
+ override fun onDoubleTap(e:MotionEvent):Boolean {
+ v.text="🎙️"
+ runCatching { startActivity(Intent(this@PetService,com.aivishu.app.voice.VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+ v.postDelayed({v.text=kind.face},2000)
+ return true
+ }
+ override fun onLongPress(e:MotionEvent){
+ runCatching { startActivity(Intent(this@PetService,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+ }
+ })
+ var sx=0f; var sy=0f; var ox=0; var oy=0
+ val slop=ViewConfiguration.get(this).scaledTouchSlop
+ var dragging=false
+ v.setOnTouchListener { _,e ->
+ when(e.actionMasked){
+ MotionEvent.ACTION_DOWN -> { sx=e.rawX;sy=e.rawY;ox=p.x;oy=p.y;dragging=false }
+ MotionEvent.ACTION_MOVE -> {
+ if(!dragging && (abs(e.rawX-sx)>slop || abs(e.rawY-sy)>slop)){
+ dragging=true
+ val cancel=MotionEvent.obtain(e);cancel.action=MotionEvent.ACTION_CANCEL;gestures.onTouchEvent(cancel);cancel.recycle()
+ }
+ if(dragging){
+ val bounds=if(android.os.Build.VERSION.SDK_INT>=30) wm.currentWindowMetrics.bounds else android.graphics.Rect(0,0,resources.displayMetrics.widthPixels,resources.displayMetrics.heightPixels)
+ p.x=(ox+(e.rawX-sx).toInt()).coerceIn(0,(bounds.width()-size).coerceAtLeast(0))
+ p.y=(oy+(e.rawY-sy).toInt()).coerceIn(0,(bounds.height()-size).coerceAtLeast(0))
+ runCatching { wm.updateViewLayout(v,p) }
+ }
+ }
+ }
+ if(!dragging) gestures.onTouchEvent(e)
+ true
  }
  try { wm.addView(v,p); pet=v; val filter=android.content.IntentFilter().apply { addAction(Intent.ACTION_USER_PRESENT); addAction("com.aivishu.app.PET_NOTIFICATION") }; if(android.os.Build.VERSION.SDK_INT>=33) registerReceiver(events,filter,android.content.Context.RECEIVER_NOT_EXPORTED) else registerReceiver(events,filter); registered=true } catch(e: Exception) { stopSelf() }
  return START_NOT_STICKY

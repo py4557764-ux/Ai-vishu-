@@ -30,6 +30,8 @@ class MainActivity : Activity() {
  layout.addView(picker)
  layout.addView(Switch(this).apply { text="Pet sounds"; isChecked=prefs.sound; setOnCheckedChangeListener { _,checked -> prefs.sound=checked } })
  layout.addView(TextView(this).apply { text="Hide and enable the pet again to apply selection." })
+ layout.addView(Button(this).apply { text="Enable torch permission"; setOnClickListener { requestPermissions(arrayOf(android.Manifest.permission.CAMERA),10) } })
+ layout.addView(Button(this).apply { text="Voice commands"; setOnClickListener { startActivity(Intent(this@MainActivity,com.aivishu.app.voice.VoiceActivity::class.java)) } })
  setContentView(layout)
  }
 }

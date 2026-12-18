@@ -1,0 +1,284 @@
+package com.aivishu.pet
+
+import android.app.*
+import android.content.*
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
+import android.os.*
+import android.provider.Settings
+import android.view.*
+import android.widget.*
+import ai.antigem.ui.components.pet.*
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import kotlin.math.*
+
+class FloatingPetService: Service() {
+ private val density get() = resources.displayMetrics.density
+ private fun dp(n:Int)=(n*density).roundToInt()
+ private val wm by lazy { getSystemService(WindowManager::class.java) }
+ private val handler=Handler(Looper.getMainLooper())
+ private lateinit var sim:PetSim
+ private lateinit var body:View
+ private lateinit var bodyParams:WindowManager.LayoutParams
+ private var badge:TextView?=null
+ private var badgeParams:WindowManager.LayoutParams?=null
+ private var menu:LinearLayout?=null
+ private var frameTime=0L
+ private var registered=false
+ private var live=false
+ private var reaction:Reaction?=null
+ private var reactionUntil=0L
+ private var percent=-1
+ private var wasCharging:Boolean?=null
+ private var wasLow=false
+ private lateinit var detector:GestureDetector
+ private var tracker:VelocityTracker?=null
+ private var dragging=false
+ private var startX=0f
+ private var startY=0f
+ private var lastX=0f
+ private var lastY=0f
+ private var outsideBounds=android.graphics.Rect()
+ private val prefs by lazy { prefs() }
+ private val closeMenuLater=Runnable{closeMenu()}
+
+ override fun onBind(intent:Intent?):IBinder?=null
+ override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
+  val nm=getSystemService(NotificationManager::class.java)
+  nm.createNotificationChannel(NotificationChannel("pet","Floating pet",NotificationManager.IMPORTANCE_LOW))
+  val settingsIntent=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE)
+  val notice=Notification.Builder(this,"pet").setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Vishu Pet").setContentText("पेट होम स्क्रीन पर सक्रिय है").setContentIntent(settingsIntent).setOngoing(true).build()
+  startForeground(12,notice)
+  if(!Settings.canDrawOverlays(this)){stopSelf();return START_NOT_STICKY}
+  if(live)return START_NOT_STICKY
+  sim=PetSim(density)
+  sim.greet=true
+  applyAppearance()
+  bodyParams=overlay(dp(88),dp(100),false)
+  body=PetDrawing(this)
+  body.contentDescription="Floating pet"
+  body.setOnTouchListener { _, e -> handleTouch(e) }
+  layoutBounds()
+  sim.x=dp(96).toFloat()
+  sim.y=dp(165).toFloat()
+  bodyParams.x=outsideBounds.left+sim.x.toInt()-bodyParams.width/2
+  bodyParams.y=outsideBounds.top+sim.y.toInt()-bodyParams.height/2
+  detector=GestureDetector(this,object:GestureDetector.SimpleOnGestureListener(){
+   override fun onDown(e:MotionEvent)=true
+   override fun onSingleTapConfirmed(e:MotionEvent):Boolean { sim.onTap();return true }
+   override fun onDoubleTap(e:MotionEvent):Boolean { sim.onDoubleTap();return true }
+   override fun onLongPress(e:MotionEvent){ sim.onLongPress();showMenu() }
+  })
+  if(runCatching{wm.addView(body,bodyParams)}.isFailure){stopSelf();return START_NOT_STICKY}
+  live=true
+  Events.pet={showReaction(it)}
+  Events.appearance={applyAppearance()}
+  val filter=IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+  if(Build.VERSION.SDK_INT>=33)registerReceiver(battery,filter,Context.RECEIVER_EXPORTED) else registerReceiver(battery,filter)
+  registered=true
+  Choreographer.getInstance().postFrameCallback(frame)
+  android.util.Log.i("VishuPet","overlay started")
+  return START_NOT_STICKY
+ }
+ private fun overlay(w:Int,h:Int,untouchable:Boolean)=WindowManager.LayoutParams(
+  w,h,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+  WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+  (if(untouchable)WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0),PixelFormat.TRANSLUCENT
+ ).apply{gravity=Gravity.TOP or Gravity.LEFT}
+ private fun layoutBounds(){
+  val m=wm.currentWindowMetrics
+  val b=m.bounds
+  val i=m.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+  outsideBounds=android.graphics.Rect(b.left+i.left,b.top+i.top,b.right-i.right,b.bottom-i.bottom)
+  sim.boundsW=outsideBounds.width().toFloat()
+  sim.boundsH=outsideBounds.height().toFloat()
+ }
+ override fun onConfigurationChanged(config:android.content.res.Configuration){
+  super.onConfigurationChanged(config)
+  if(!live)return
+  closeMenu();layoutBounds()
+  sim.x=sim.x.coerceIn(min(dp(42).toFloat(),sim.boundsW/2),max(sim.boundsW-dp(42),sim.boundsW/2))
+  sim.y=sim.y.coerceIn(min(dp(46).toFloat(),sim.boundsH/2),max(sim.boundsH-dp(46),sim.boundsH/2))
+ }
+ private fun applyAppearance(){
+  val color=prefs.getInt("palette",0).coerceIn(0,3)
+  val i=prefs.getInt("pet_kind",1).coerceIn(kinds.indices)
+  val d=density
+  sim.art=when(i){0->GemmyArt(d,color);1->BeepArt(d,color);2->KitsuArt(d,color,tails=3);3->FrostArt(d,color,axe=true);4->MochiArt(d,color,bell=true);5->CinderArt(d,color);6->MistArt(d,color);else->LotlArt(d,color)}
+  sim.lines=PetLines(kinds[i])
+  sim.poke()
+ }
+ private val frame=object:Choreographer.FrameCallback{
+  override fun doFrame(t:Long){
+   if(!live)return
+   var dt=if(frameTime==0L)1f/60f else ((t-frameTime)/1e9f).coerceIn(0f,.10f)
+   frameTime=t
+   while(dt>.0005f){val n=min(dt,1f/60f);sim.step(n);dt-=n}
+   val x=outsideBounds.left+sim.x.toInt()-bodyParams.width/2
+   val y=outsideBounds.top+sim.y.toInt()-bodyParams.height/2
+   if(x!=bodyParams.x||y!=bodyParams.y){bodyParams.x=x;bodyParams.y=y;runCatching{wm.updateViewLayout(body,bodyParams)}}
+   updateBadge()
+   body.invalidate()
+   if(sim.hideRequested){stopSelf();return}
+   val fps=sim.targetFps()
+   if(fps in 1..59)Choreographer.getInstance().postFrameCallbackDelayed(this,(1000L/fps-12L).coerceAtLeast(0L))
+   else Choreographer.getInstance().postFrameCallback(this)
+  }
+ }
+ private fun handleTouch(e:MotionEvent):Boolean {
+  val x=e.rawX
+  val y=e.rawY
+  if(e.actionMasked==MotionEvent.ACTION_DOWN){
+   closeMenu()
+   startX=x;startY=y;lastX=x;lastY=y;dragging=false
+   tracker?.recycle()
+   tracker=VelocityTracker.obtain()
+  }
+  val screenEvent=MotionEvent.obtain(e)
+  screenEvent.offsetLocation(x-e.x,y-e.y)
+  tracker?.addMovement(screenEvent)
+  screenEvent.recycle()
+  when(e.actionMasked){
+   MotionEvent.ACTION_MOVE->{
+    if(!dragging && hypot(x-startX,y-startY)>ViewConfiguration.get(this).scaledTouchSlop){
+     dragging=true
+     val cancel=MotionEvent.obtain(e);cancel.action=MotionEvent.ACTION_CANCEL;detector.onTouchEvent(cancel);cancel.recycle()
+     sim.onDragStart()
+     android.util.Log.i("VishuPet","pet drag")
+    }
+    if(dragging)sim.onDrag(x-lastX,y-lastY)
+    lastX=x;lastY=y
+   }
+   MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->{
+    if(dragging){
+     tracker?.computeCurrentVelocity(1000)
+     val vx=if(e.actionMasked==MotionEvent.ACTION_UP)tracker?.xVelocity?:0f else 0f
+     val vy=if(e.actionMasked==MotionEvent.ACTION_UP)tracker?.yVelocity?:0f else 0f
+     sim.onDragEnd(vx,vy)
+     if(hypot(vx,vy)>500f*density)android.util.Log.i("VishuPet","pet fling")
+    }
+    tracker?.recycle();tracker=null
+   }
+  }
+  if(!dragging)detector.onTouchEvent(e)
+  return true
+ }
+ private val battery=object:BroadcastReceiver(){
+  override fun onReceive(c:Context?,i:Intent?){
+   if(i?.action!=Intent.ACTION_BATTERY_CHANGED)return
+   val level=i.getIntExtra(BatteryManager.EXTRA_LEVEL,-1)
+   val scale=i.getIntExtra(BatteryManager.EXTRA_SCALE,100)
+   if(level<0||scale<=0)return
+   percent=100*level/scale
+   val charging=i.getIntExtra(BatteryManager.EXTRA_PLUGGED,0)!=0
+   val low=percent<=15
+   if(charging && wasCharging==false && prefs.getBoolean("charge",true))showReaction(Reaction.CHARGE)
+   if(!charging && low && !wasLow && prefs.getBoolean("low",true))showReaction(Reaction.LOW)
+   wasCharging=charging
+   wasLow=low && !charging
+  }
+ }
+ private fun showReaction(r:Reaction){
+  if(!live)return
+  reaction=r
+  reactionUntil=SystemClock.uptimeMillis()+3200L
+  when(r){
+   Reaction.LOW->sim.setMood(Mood.SLEEP,2.6f)
+   Reaction.CHARGE->sim.celebrate()
+   Reaction.WHATSAPP->sim.setMood(Mood.HAPPY,2.4f)
+   Reaction.INSTAGRAM->sim.setMood(Mood.LOVE,2.4f)
+  }
+  android.util.Log.i("VishuPet","reaction "+r.name)
+ }
+ private fun updateBadge(){
+  val r=reaction?.takeIf{SystemClock.uptimeMillis()<reactionUntil}
+  val words=when(r){
+   Reaction.LOW->"▱  Low battery · ${percent}%"
+   Reaction.CHARGE->"⚡  Charging!"
+   Reaction.WHATSAPP->"✓✓  WhatsApp message"
+   Reaction.INSTAGRAM->"✦  Instagram DM"
+   null->if(sim.speechVisible)sim.speechText else ""
+  }
+  if(words.isBlank()){
+   badge?.let{runCatching{wm.removeView(it)}}
+   badge=null;badgeParams=null
+   return
+  }
+  val tint=when(r){
+   Reaction.LOW->0xFF9D222F.toInt()
+   Reaction.CHARGE->0xFF48551B.toInt()
+   Reaction.WHATSAPP->0xFF096248.toInt()
+   Reaction.INSTAGRAM->0xFF842363.toInt()
+   null->0xFF222A3E.toInt()
+  }
+  val size=dp(192).coerceAtMost(outsideBounds.width().coerceAtLeast(dp(60)))
+  val x=(outsideBounds.left+sim.x.toInt()-size/2).coerceIn(outsideBounds.left,(outsideBounds.right-size).coerceAtLeast(outsideBounds.left))
+  val above=outsideBounds.top+sim.y.toInt()-dp(76)
+  val y=if(above<outsideBounds.top)outsideBounds.top+sim.y.toInt()+dp(50) else above
+  if(badge==null){
+   val b=TextView(this).apply { textSize=14f;gravity=Gravity.CENTER;setTextColor(Color.WHITE) }
+   val w=overlay(size,dp(38),true).apply{this.x=x;this.y=y}
+   if(runCatching{wm.addView(b,w)}.isFailure)return
+   badge=b;badgeParams=w
+  }
+  val b=badge?:return
+  if(b.text.toString()!=words){
+   b.text=words
+   b.background=GradientDrawable().apply{cornerRadius=dp(18).toFloat();setColor(tint)}
+  }
+  badgeParams?.let{if(it.x!=x||it.y!=y){it.x=x;it.y=y;runCatching{wm.updateViewLayout(b,it)}}}
+ }
+ private fun showMenu(){
+  closeMenu()
+  val box=LinearLayout(this).apply{
+   orientation=LinearLayout.VERTICAL
+   background=GradientDrawable().apply{setColor(Color.WHITE);cornerRadius=dp(15).toFloat();setStroke(dp(1),0xFFAAAFC0.toInt())}
+   setPadding(dp(6),dp(6),dp(6),dp(6))
+  }
+  fun row(vararg options:Pair<String,()->Unit>){
+   val r=LinearLayout(this)
+   for((label,act) in options)r.addView(Button(this).apply{
+    text=label;textSize=12f;isAllCaps=false;setPadding(0,0,0,0);minWidth=0;minimumWidth=0
+    setOnClickListener{closeMenu();act()}
+   },LinearLayout.LayoutParams(0,dp(44),1f))
+   box.addView(r)
+  }
+  row("Dance" to {sim.dance()},"Special" to {sim.special()},"Treat" to {sim.treat()})
+  row("Nap" to {sim.nap()},"Settings" to {
+   startActivity(Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+  },"Hide" to {sim.hide()})
+  val width=dp(280).coerceAtMost(outsideBounds.width())
+  val w=overlay(width,WindowManager.LayoutParams.WRAP_CONTENT,false).apply{
+   x=(bodyParams.x).coerceIn(outsideBounds.left,(outsideBounds.right-width).coerceAtLeast(outsideBounds.left))
+   val next=bodyParams.y+bodyParams.height
+   y=if(next+dp(112)>outsideBounds.bottom)(bodyParams.y-dp(112)).coerceAtLeast(outsideBounds.top) else next
+  }
+  if(runCatching{wm.addView(box,w)}.isSuccess){menu=box;handler.postDelayed(closeMenuLater,8000L)}
+ }
+ private fun closeMenu(){handler.removeCallbacks(closeMenuLater);menu?.let{runCatching{wm.removeView(it)}};menu=null}
+ private inner class PetDrawing(c:Context):View(c){
+  private val scope=CanvasDrawScope()
+  override fun onDraw(canvas:AndroidCanvas){
+   val art=sim.art?:return
+   scope.draw(Density(density),LayoutDirection.Ltr,Canvas(canvas),Size(width.toFloat(),height.toFloat())){drawPet(sim,art)}
+  }
+ }
+ override fun onDestroy(){
+  live=false
+  Events.pet=null;Events.appearance=null
+  Choreographer.getInstance().removeFrameCallback(frame)
+  closeMenu()
+  badge?.let{runCatching{wm.removeView(it)}}
+  if(::body.isInitialized)runCatching{wm.removeView(body)}
+  if(::sim.isInitialized)sim.art=null
+  if(registered)unregisterReceiver(battery)
+  tracker?.recycle();tracker=null
+  super.onDestroy()
+ }
+}

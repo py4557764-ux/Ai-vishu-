@@ -1,0 +1,118 @@
+name: Build and test Vishu Pet
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Configure Android SDK
+        run: |
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          MANAGER=$(find "$SDK/cmdline-tools" -type f -name sdkmanager | head -n 1)
+          yes | "$MANAGER" --sdk_root="$SDK" --licenses >/dev/null || true
+          "$MANAGER" --sdk_root="$SDK" "platforms;android-36" "build-tools;35.0.0"
+      - name: Build private test fixture and pet
+        run: gradle :app:assembleDebug :fixture:assembleWaDebug :fixture:assembleIgDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vishu-Pet-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+      - name: Android 16 runtime test
+        timeout-minutes: 12
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          MANAGER=$(find "$SDK/cmdline-tools" -type f -name sdkmanager | head -n 1)
+          AVD="$(dirname "$MANAGER")/avdmanager"
+          IMAGE="system-images;android-36;google_apis;x86_64"
+          IMG_PATH="system-images/android-36/google_apis/x86_64"
+          "$MANAGER" --sdk_root="$SDK" "emulator" "platform-tools" "$IMAGE"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/pet-avds"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/pet-android"
+          export ANDROID_SDK_ROOT="$SDK"
+          mkdir -p "$ANDROID_AVD_HOME" "$ANDROID_USER_HOME" pet-results
+          printf 'no\n' | "$AVD" --verbose create avd -n vishu_pet -k "$IMAGE" -f -p "$ANDROID_AVD_HOME/vishu_pet.avd"
+          if [ ! -f "$ANDROID_AVD_HOME/vishu_pet.ini" ]; then
+            mkdir -p "$ANDROID_AVD_HOME/vishu_pet.avd"
+            printf 'avd.ini.encoding=UTF-8\npath=%s\npath.rel=vishu_pet.avd\ntarget=android-36\n' "$ANDROID_AVD_HOME/vishu_pet.avd" > "$ANDROID_AVD_HOME/vishu_pet.ini"
+            printf 'AvdId=vishu_pet\navd.ini.displayname=Vishu Pet\nabi.type=x86_64\nhw.cpu.arch=x86_64\nimage.sysdir.1=%s/\nhw.lcd.width=720\nhw.lcd.height=1280\nhw.lcd.density=160\nhw.ramSize=2048\ndisk.dataPartition.size=4G\nPlayStore.enabled=false\n' "$IMG_PATH" > "$ANDROID_AVD_HOME/vishu_pet.avd/config.ini"
+          fi
+          if [ -e /dev/kvm ]; then sudo chmod a+rw /dev/kvm; fi
+          "$SDK/emulator/emulator" -list-avds | tee pet-results/avds.txt
+          grep -Fx vishu_pet pet-results/avds.txt
+          "$SDK/emulator/emulator" -avd vishu_pet -no-window -no-snapshot -no-audio -gpu swiftshader_indirect -no-boot-anim -memory 2048 >pet-results/emulator.log 2>&1 &
+          PID=$!
+          ADB="$SDK/platform-tools/adb"
+          trap 'tail -40 pet-results/emulator.log; "$ADB" logcat -d -s VishuPet AndroidRuntime >pet-results/logcat.txt 2>/dev/null || true' EXIT
+          for i in {1..100}; do
+            kill -0 "$PID" || exit 1
+            if [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d "\r" || true)" = 1 ]; then break; fi
+            sleep 4
+          done
+          [ "$("$ADB" shell getprop sys.boot_completed | tr -d "\r")" = 1 ]
+          "$ADB" shell wm size 720x1280
+          "$ADB" shell wm density 160
+          "$ADB" shell input keyevent 82
+          "$ADB" install app/build/outputs/apk/debug/app-debug.apk | tee pet-results/install.txt
+          grep -q Success pet-results/install.txt
+          "$ADB" shell appops set com.aivishu.pet SYSTEM_ALERT_WINDOW allow
+          "$ADB" shell am start -W -n com.aivishu.pet/.MainActivity
+          "$ADB" shell uiautomator dump
+          "$ADB" pull /sdcard/window.xml pet-results/settings.xml
+          python3 - <<'PY' > pet-results/button.txt
+          import re, xml.etree.ElementTree as E
+          a=next(n for n in E.parse("pet-results/settings.xml").iter("node") if n.get("text")=="Enable floating pet")
+          x,y,x2,y2=map(int,re.findall(r"\d+",a.get("bounds")))
+          print((x+x2)//2,(y+y2)//2)
+          PY
+          read -r X Y < pet-results/button.txt
+          "$ADB" shell input tap "$X" "$Y"
+          "$ADB" shell input keyevent HOME
+          sleep 1
+          "$ADB" logcat -d -s VishuPet | grep 'overlay started'
+          "$ADB" shell dumpsys window windows > pet-results/windows.txt
+          grep -E 'Window\{.*com.aivishu.pet' pet-results/windows.txt
+          "$ADB" exec-out screencap -p > pet-results/home.png
+          "$ADB" shell input swipe 96 189 96 189 850
+          "$ADB" exec-out screencap -p > pet-results/menu.png
+          "$ADB" shell input swipe 96 189 670 225 190
+          "$ADB" logcat -d -s VishuPet | grep 'pet drag'
+          "$ADB" logcat -d -s VishuPet | grep 'pet fling'
+          "$ADB" exec-out screencap -p > pet-results/flick.png
+          "$ADB" shell dumpsys battery unplug
+          "$ADB" shell dumpsys battery set level 12
+          sleep 0.6
+          "$ADB" logcat -d -s VishuPet | grep 'reaction LOW'
+          "$ADB" exec-out screencap -p > pet-results/battery-low.png
+          "$ADB" shell dumpsys battery set ac 1
+          sleep 0.6
+          "$ADB" logcat -d -s VishuPet | grep 'reaction CHARGE'
+          "$ADB" exec-out screencap -p > pet-results/charging.png
+          "$ADB" shell dumpsys battery reset
+          "$ADB" shell cmd notification allow_listener com.aivishu.pet/.MessageListener
+          "$ADB" install -g fixture/build/outputs/apk/wa/debug/fixture-wa-debug.apk
+          "$ADB" install -g fixture/build/outputs/apk/ig/debug/fixture-ig-debug.apk
+          "$ADB" shell am start -W -n com.whatsapp/test.pet.fixture.Fixture
+          sleep 0.6
+          "$ADB" logcat -d -s VishuPet | grep 'reaction WHATSAPP'
+          "$ADB" exec-out screencap -p > pet-results/whatsapp.png
+          "$ADB" shell am start -W -n com.instagram.android/test.pet.fixture.Fixture
+          sleep 0.6
+          "$ADB" logcat -d -s VishuPet | grep 'reaction INSTAGRAM'
+          "$ADB" exec-out screencap -p > pet-results/instagram.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Vishu-Pet-Android-results
+          path: pet-results/

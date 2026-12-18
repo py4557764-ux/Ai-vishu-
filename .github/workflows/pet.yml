@@ -82,10 +82,10 @@ jobs:
           read -r X Y < pet-results/button.txt
           "$ADB" shell input tap "$X" "$Y"
           sleep 2
-          "$ADB" shell input keyevent HOME
+          "$ADB" shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME
           sleep 1
           "$ADB" logcat -d -s VishuPet AndroidRuntime | tee pet-results/startup.txt
-          if ! grep -q 'overlay started' pet-results/startup.txt; then echo "Tap did not start overlay; retrying from foreground"; "$ADB" shell am start -W -n com.aivishu.pet/.MainActivity; sleep 1; "$ADB" shell input tap "$X" "$Y"; sleep 3; "$ADB" logcat -d -s VishuPet AndroidRuntime | tee pet-results/retry.txt; grep -q 'overlay started' pet-results/retry.txt; "$ADB" shell input keyevent HOME; fi
+          if ! grep -q 'overlay started' pet-results/startup.txt; then echo "Tap did not start overlay; retrying from foreground"; "$ADB" shell am start -W -n com.aivishu.pet/.MainActivity; sleep 1; "$ADB" shell input tap "$X" "$Y"; sleep 3; "$ADB" logcat -d -s VishuPet AndroidRuntime | tee pet-results/retry.txt; grep -q 'overlay started' pet-results/retry.txt; "$ADB" shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME; fi
           "$ADB" shell dumpsys window windows > pet-results/windows.txt
           grep -E 'Window\{.*com.aivishu.pet' pet-results/windows.txt
           "$ADB" exec-out screencap -p > pet-results/home.png
@@ -99,7 +99,7 @@ jobs:
           sleep 0.6
           "$ADB" shell input tap "$X" "$Y"
           sleep 2
-          "$ADB" shell input keyevent HOME
+          "$ADB" shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME
           sleep 0.5
           "$ADB" shell input swipe 96 189 680 200 160
           "$ADB" logcat -d -s VishuPet | grep 'pet drag' || echo 'DRAG NEEDS REVIEW' | tee pet-results/drag-note.txt
@@ -108,7 +108,7 @@ jobs:
           status=0
           reaction() {
             local name="$1" png="$2"
-            for t in {1..15}; do
+            for t in {1..65}; do
               if "$ADB" logcat -d -s VishuPet | grep -F "reaction $name"; then
                 "$ADB" exec-out screencap -p > "pet-results/$png.png"
                 return

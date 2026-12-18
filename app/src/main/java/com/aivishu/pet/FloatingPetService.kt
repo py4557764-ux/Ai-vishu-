@@ -45,6 +45,9 @@ class FloatingPetService: Service() {
  private var startY=0f
  private var lastX=0f
  private var lastY=0f
+ private var lastMotionAt=0L
+ private var sampleVX=0f
+ private var sampleVY=0f
  private var outsideBounds=android.graphics.Rect()
  private val prefs by lazy { prefs() }
  private val closeMenuLater=Runnable{closeMenu()}
@@ -140,7 +143,7 @@ class FloatingPetService: Service() {
   val y=e.rawY
   if(e.actionMasked==MotionEvent.ACTION_DOWN){
    closeMenu()
-   startX=x;startY=y;lastX=x;lastY=y;dragging=false
+   startX=x;startY=y;lastX=x;lastY=y;dragging=false;lastMotionAt=e.eventTime;sampleVX=0f;sampleVY=0f
    tracker?.recycle()
    tracker=VelocityTracker.obtain()
   }
@@ -156,14 +159,26 @@ class FloatingPetService: Service() {
      sim.onDragStart()
      android.util.Log.i("VishuPet","pet drag")
     }
-    if(dragging)sim.onDrag(x-lastX,y-lastY)
-    lastX=x;lastY=y
+    if(dragging){
+     val dx=x-lastX;val dy=y-lastY
+     val ms=(e.eventTime-lastMotionAt).coerceIn(4L,170L)
+     if(dx!=0f||dy!=0f){
+      sampleVX=sampleVX*.25f+dx*750f/ms
+      sampleVY=sampleVY*.25f+dy*750f/ms
+     }
+     sim.onDrag(dx,dy)
+    }
+    lastX=x;lastY=y;lastMotionAt=e.eventTime
    }
    MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->{
     if(dragging){
      tracker?.computeCurrentVelocity(1000)
-     val vx=if(e.actionMasked==MotionEvent.ACTION_UP)tracker?.xVelocity?:0f else 0f
-     val vy=if(e.actionMasked==MotionEvent.ACTION_UP)tracker?.yVelocity?:0f else 0f
+     val trackingX=tracker?.xVelocity?:0f
+     val trackingY=tracker?.yVelocity?:0f
+     val fresh=e.eventTime-lastMotionAt<=125L && e.actionMasked==MotionEvent.ACTION_UP
+     val preferSample=hypot(trackingX,trackingY)<hypot(sampleVX,sampleVY)*.65f
+     val vx=if(fresh){if(preferSample)sampleVX else trackingX}else 0f
+     val vy=if(fresh){if(preferSample)sampleVY else trackingY}else 0f
      sim.onDragEnd(vx,vy)
      if(hypot(vx,vy)>500f*density)android.util.Log.i("VishuPet","pet fling")
     }

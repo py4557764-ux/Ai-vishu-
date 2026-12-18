@@ -164,7 +164,9 @@ jobs:
           file,label=sys.argv[1:]
           root=E.parse(file)
           nodes=list(root.iter("node"))
-          node=next(n for n in nodes if n.get("content-desc")==label or n.get("text")==label)
+          node=next((n for n in nodes if n.get("content-desc")==label),None)
+          if node is None:
+              node=next(n for n in nodes if n.get("text")==label)
           x,y,x2,y2=map(int,re.findall(r"\d+",node.get("bounds")))
           print((x+x2)//2,(y+y2)//2)
           PY
@@ -178,6 +180,14 @@ jobs:
           sleep 1
           "$ADB" logcat -d -s VishuPet | grep -F 'pet size=128'
           "$ADB" exec-out screencap -p > pet-results/size-large.png
+          "$ADB" shell input tap "$SX" "$SY"
+          "$ADB" shell uiautomator dump /sdcard/size-menu-small.xml
+          "$ADB" pull /sdcard/size-menu-small.xml pet-results/size-menu-small.xml
+          read -r LX LY < <(at pet-results/size-menu-small.xml 'छोटा')
+          "$ADB" shell input tap "$LX" "$LY"
+          sleep 1
+          "$ADB" logcat -d -s VishuPet | grep -F 'pet size=78'
+          "$ADB" exec-out screencap -p > pet-results/size-small.png
           exit "$status"
       - uses: actions/upload-artifact@v4
         if: always()

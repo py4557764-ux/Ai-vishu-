@@ -9,8 +9,10 @@ import android.widget.TextView
 import android.graphics.drawable.GradientDrawable
 import com.aivishu.app.MainActivity
 import kotlin.math.abs
+import com.aivishu.app.pet.*
 
 class PetService : Service() {
+ private val sounds by lazy { PetSounds() }
  private var pet: TextView? = null
  private lateinit var wm: WindowManager
  override fun onBind(intent: Intent?): IBinder? = null
@@ -24,18 +26,20 @@ class PetService : Service() {
  wm = getSystemService(WINDOW_SERVICE) as WindowManager
  val size = (72 * resources.displayMetrics.density).toInt()
  val p = WindowManager.LayoutParams(size,size,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT).apply { gravity=Gravity.TOP or Gravity.START; x=30; y=180 }
- val v = TextView(this).apply { text="🤖"; textSize=32f; gravity=Gravity.CENTER; background=GradientDrawable().apply { setColor(0xDD18354A.toInt()); cornerRadius=size/2f } }
+ val prefs=PetPreferences(this)
+ val kind=prefs.kind
+ val v = TextView(this).apply { text=kind.face; textSize=32f; gravity=Gravity.CENTER; background=GradientDrawable().apply { setColor(0xDD18354A.toInt()); cornerRadius=size/2f } }
  var sx=0f; var sy=0f; var ox=0; var oy=0
  v.setOnTouchListener { _, e ->
  when(e.actionMasked) {
  MotionEvent.ACTION_DOWN -> { sx=e.rawX; sy=e.rawY; ox=p.x; oy=p.y; true }
  MotionEvent.ACTION_MOVE -> { p.x=ox+(e.rawX-sx).toInt(); p.y=oy+(e.rawY-sy).toInt(); wm.updateViewLayout(v,p); true }
- MotionEvent.ACTION_UP -> { if(abs(e.rawX-sx)<12 && abs(e.rawY-sy)<12) { v.text="😊"; v.postDelayed({v.text="🤖"},900) }; true }
+ MotionEvent.ACTION_UP -> { if(abs(e.rawX-sx)<12 && abs(e.rawY-sy)<12) { v.text=kind.happy; if(prefs.sound) sounds.tap(kind); v.animate().scaleX(1.15f).scaleY(1.15f).setDuration(120).withEndAction { v.animate().scaleX(1f).scaleY(1f).setDuration(180).start() }.start(); v.postDelayed({v.text=kind.face},900) }; true }
  else -> true
  }
  }
  try { wm.addView(v,p); pet=v } catch(e: Exception) { stopSelf() }
  return START_NOT_STICKY
  }
- override fun onDestroy() { pet?.let { runCatching { wm.removeView(it) } }; pet=null; super.onDestroy() }
+ override fun onDestroy() { pet?.let { runCatching { wm.removeView(it) } }; pet=null; sounds.release(); super.onDestroy() }
 }

@@ -20,16 +20,25 @@ class VoiceActivity: Activity() {
  super.onCreate(savedInstanceState)
  tts=TextToSpeech(this){ status -> ready=status==TextToSpeech.SUCCESS; if(ready) tts?.language=Locale("hi","IN") }
  setContentView(LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; addView(Button(this@VoiceActivity).apply { text="Speak again"; setOnClickListener { listen() } }); addView(Button(this@VoiceActivity).apply { text="Close"; setOnClickListener { finish() } }) })
- if(savedInstanceState==null) listen()
+ if(savedInstanceState==null){
+  val typed=intent.getStringExtra("pet_text_command")?.trim().orEmpty()
+  if(typed.isNotEmpty())execute(typed) else listen()
  }
+ }
+ private fun status(s:String){sendBroadcast(Intent("com.aivishu.app.PET_STATUS").setPackage(packageName).putExtra("state",s))}
  private fun listen(){
- try { startActivityForResult(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(RecognizerIntent.EXTRA_LANGUAGE,"hi-IN").putExtra(RecognizerIntent.EXTRA_PROMPT,"AI Vishu is listening"),42) } catch(e:Exception){ reply("Speech recognition unavailable") }
+ status("Listening")
+ try { startActivityForResult(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(RecognizerIntent.EXTRA_LANGUAGE,"hi-IN").putExtra(RecognizerIntent.EXTRA_PROMPT,"AI Vishu is listening"),42) } catch(e:Exception){ reply("Speech recognition unavailable","Try again") }
  }
  override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
  super.onActivityResult(requestCode,resultCode,data)
- if(requestCode==42 && resultCode==RESULT_OK) execute(data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty())
+ if(requestCode==42){
+ if(resultCode==RESULT_OK)execute(data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()) else status("Waiting")
+ }
  }
  private fun execute(raw:String){
+ if(raw.isBlank()){status("Waiting");return}
+ status("Working")
  val s=raw.lowercase(Locale.ROOT)
  try {
  when {
@@ -44,26 +53,26 @@ class VoiceActivity: Activity() {
  val down=listOf("down","कम","घटा").any{s.contains(it)}
  am.adjustStreamVolume(AudioManager.STREAM_MUSIC,if(down) AudioManager.ADJUST_LOWER else AudioManager.ADJUST_RAISE,AudioManager.FLAG_SHOW_UI); reply("वॉल्यूम बदल दिया")
  }
- listOf("wifi","wi-fi","वाईफाई","वाई फाई").any{s.contains(it)} -> startActivity(Intent(Settings.Panel.ACTION_WIFI))
+ listOf("wifi","wi-fi","वाईफाई","वाई फाई").any{s.contains(it)} -> {startActivity(Intent(Settings.Panel.ACTION_WIFI));status("Done!")}
  listOf("youtube","यूट्यूब").any{s.contains(it)} -> launch("com.google.android.youtube")
  listOf("whatsapp","व्हाट्सएप","व्हाट्सऐप").any{s.contains(it)} -> launch("com.whatsapp")
  listOf("instagram","इंस्टाग्राम").any{s.contains(it)} -> launch("com.instagram.android")
  else -> askAI(raw)
  }
- } catch(e:Exception){reply("यह काम नहीं हो पाया")}
+ } catch(e:Exception){reply("यह काम नहीं हो पाया","Try again")}
  }
  private fun askAI(raw:String){
  val settings=KeyStoreSettings(this)
  val key=settings.read()
- if(key.isBlank()){reply("Gemini settings में API key जोड़ें");return}
+ if(key.isBlank()){reply("Gemini settings में API key जोड़ें","Waiting");return}
  if(raw.isBlank())return
  Toast.makeText(this,"Gemini is thinking…",Toast.LENGTH_SHORT).show()
  Thread {
- val result=runCatching { GeminiClient().ask(key,settings.model,"You are AI Vishu. Reply briefly in the user's language. Do not claim to execute phone commands. User: "+raw) }.getOrElse { "Gemini से जवाब नहीं मिला। API key, model और इंटरनेट जांचें।" }
- runOnUiThread { if(!isFinishing && !isDestroyed) reply(result) }
+ val result=runCatching { GeminiClient().ask(key,settings.model,"You are AI Vishu. Reply briefly in the user's language. Do not claim to execute phone commands. User: "+raw) }
+ runOnUiThread { if(!isFinishing && !isDestroyed) result.onSuccess { reply(it) }.onFailure { reply("Gemini से जवाब नहीं मिला। API key, model और इंटरनेट जांचें।","Try again") } }
  }.start()
  }
- private fun launch(pkg:String){ val i=packageManager.getLaunchIntentForPackage(pkg); if(i!=null) startActivity(i) else reply("ऐप उपलब्ध नहीं है") }
- private fun reply(s:String){Toast.makeText(this,s,Toast.LENGTH_SHORT).show(); if(ready) tts?.speak(s,TextToSpeech.QUEUE_FLUSH,null,"reply")}
+ private fun launch(pkg:String){ val i=packageManager.getLaunchIntentForPackage(pkg); if(i!=null){startActivity(i);status("Done!")} else reply("ऐप उपलब्ध नहीं है","Try again") }
+ private fun reply(s:String,state:String="Done!"){status(state);Toast.makeText(this,s,Toast.LENGTH_SHORT).show(); if(ready) tts?.speak(s,TextToSpeech.QUEUE_FLUSH,null,"reply")}
  override fun onDestroy(){tts?.shutdown();super.onDestroy()}
 }

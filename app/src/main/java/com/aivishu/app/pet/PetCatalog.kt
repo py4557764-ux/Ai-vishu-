@@ -8,6 +8,9 @@ class PetPreferences(context:Context) {
  var kind:PetKind
  get()=runCatching { PetKind.valueOf(prefs.getString("kind","ROBOT")!!) }.getOrDefault(PetKind.ROBOT)
  set(value){prefs.edit().putString("kind",value.name).apply()}
+ var motion:Boolean
+ get()=prefs.getBoolean("idle_motion",true)
+ set(value){prefs.edit().putBoolean("idle_motion",value).apply()}
  var sound:Boolean
  get()=prefs.getBoolean("sound",true)
  set(value){prefs.edit().putBoolean("sound",value).apply()}

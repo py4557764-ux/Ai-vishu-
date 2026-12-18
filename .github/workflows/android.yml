@@ -62,6 +62,8 @@ jobs:
           grep -E 'Window\{.*com.aivishu.app.motion' pet-test-out/windows.txt
           grep -E '(ty=APPLICATION_OVERLAY|ty=2038)' pet-test-out/windows.txt
           "$ADB" exec-out screencap -p > pet-test-out/home.png
+          "$ADB" shell input swipe 66 215 66 215 850
+          "$ADB" exec-out screencap -p > pet-test-out/menu.png
           "$ADB" shell 'input motionevent DOWN 66 215; for pair in 94,216 121,229 137,253 144,280 137,307 121,332 94,346 66,347 39,333 18,307 11,280 18,252 39,229 66,215; do input motionevent MOVE ${pair%,*} ${pair#*,}; done; input motionevent UP 66 215; screencap -p /sdcard/spin.png'
           "$ADB" pull /sdcard/spin.png pet-test-out/spin.png
           sleep 1

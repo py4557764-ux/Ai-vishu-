@@ -10,6 +10,17 @@ class PetView(context:Context,private val kind:PetKind):TextView(context){
  private var held=false
  private var motionStart=-1000L
  private var motion=""
+ private var flavor=""
+ private var afterMotion=0L
+ private var task=""
+ private var taskUntil=0L
+ var keepMoving=true
+  set(value){field=value;invalidate()}
+ fun taskState(state:String){
+  task=state
+  taskUntil=android.os.SystemClock.uptimeMillis()+when(state){"Listening"->12000L;"Working"->60000L;else->2500L}
+  invalidate()
+ }
  fun followDrag(dx:Float,dy:Float){
   held=true
   motion=""
@@ -17,11 +28,13 @@ class PetView(context:Context,private val kind:PetKind):TextView(context){
   lookY=(dy/6f).coerceIn(-3f,3f)
   invalidate()
  }
- fun playMotion(next:String){
+ fun playMotion(next:String, note:String=""){
   held=false
   lookX=0f
   lookY=0f
   motion=next
+  flavor=note
+  afterMotion=if(next=="nap")5000L else if(next=="dance")1800L else 1050L
   motionStart=android.os.SystemClock.uptimeMillis()
   invalidate()
  }
@@ -33,21 +46,33 @@ class PetView(context:Context,private val kind:PetKind):TextView(context){
  c.save();c.scale(width/100f,height/100f)
  val active=text.toString()!=kind.face
  val t=android.os.SystemClock.uptimeMillis()
- val phase=((t-motionStart)/540f).coerceIn(0f,1f)
- val label=if(t-motionStart<1050L && motion=="spin") "Spinning!" else if(t-motionStart<650L && motion=="land") "Boing!" else ""
- c.translate(0f,(sin(t/650.0)*2).toFloat())
+ val elapsed=t-motionStart
+ val phase=(elapsed/(if(motion=="dance")1500f else if(motion=="spin")760f else 540f)).coerceIn(0f,1f)
+ val asleep=motion=="nap" && elapsed<afterMotion
+ val showingTask=task.isNotEmpty() && t<taskUntil
+ val label=when{
+  elapsed<afterMotion && flavor.isNotEmpty()->flavor
+  elapsed<afterMotion && motion=="spin"->"Spinning!"
+  elapsed<650L && motion=="land"->"Boing!"
+  showingTask->task
+  else->""
+ }
+ if(!held && keepMoving && !asleep && phase>=1f)c.translate((sin(t/1500.0)*2).toFloat(),(sin(t/650.0)*2.5).toFloat())
  c.save()
  if(held) c.rotate(lookX*2.5f,50f,50f)
  if(phase<1f){
   val bounce=sin(phase*Math.PI).toFloat()
   if(motion=="spin"){
    c.scale(.72f,.72f,50f,50f)
-   c.rotate(phase*360f,50f,50f)
+   c.rotate(bounce*32f*sin(phase*Math.PI*5).toFloat()+phase*360f,50f,50f)
   } else if(motion=="land"){
    val squash=sin(phase*2*Math.PI).toFloat()*(1f-phase)
    c.scale(1f+.18f*squash,1f-.24f*squash,50f,84f)
    c.translate(0f,-7f*bounce)
-  } else if(motion=="tap"){
+  } else if(motion=="dance"){
+   c.rotate(sin(phase*Math.PI*8).toFloat()*17f*bounce,50f,62f)
+   c.translate(0f,-8f*kotlin.math.abs(sin(phase*Math.PI*5).toFloat()))
+  } else if(motion=="tap" || motion=="treat"){
    c.translate(0f,-8f*bounce)
    c.scale(1f+.08f*bounce,1f+.08f*bounce,50f,50f)
   }
@@ -63,7 +88,7 @@ class PetView(context:Context,private val kind:PetKind):TextView(context){
  PetKind.ALIEN->{oval(c,27f,52f,46f,35f,"#62BFA0");oval(c,10f,12f,80f,64f,"#A3E6B5");round(c,47f,3f,6f,15f,3f,"#62BFA0");oval(c,43f,2f,14f,10f,"#F7D774")}
  }
  val eye=if(kind==PetKind.ROBOT||kind==PetKind.ASTRONAUT)"#83F9FF" else "#25354A"
- val blink=t%4200<130
+ val blink=asleep || t%4200<130
  for(x in listOf(30f,58f))oval(c,x+lookX,39f+lookY,12f,if(blink)3f else if(held)16f else 13f,eye)
  oval(c,44f,56f,12f,if(active)10f else 4f,eye)
  if(active){oval(c,22f,53f,10f,5f,"#F5A0A0");oval(c,68f,53f,10f,5f,"#F5A0A0")}
@@ -72,10 +97,10 @@ class PetView(context:Context,private val kind:PetKind):TextView(context){
   round(c,12f,77f,76f,20f,9f,"#EE132037")
   p.color=Color.WHITE
   p.textAlign=Paint.Align.CENTER
-  p.textSize=12f
+  p.textSize=if(label.length>10)10f else 12f
   c.drawText(label,50f,91f,p)
  }
  c.restore()
- if(isShown){ if(phase<1f)postInvalidateOnAnimation() else postInvalidateDelayed(50) }
+ if(isShown){ if(phase<1f)postInvalidateOnAnimation() else postInvalidateDelayed(if(keepMoving||showingTask||label.isNotEmpty())50 else 250) }
  }
 }

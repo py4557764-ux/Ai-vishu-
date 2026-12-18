@@ -40,7 +40,8 @@ class MainActivity : Activity() {
  }
  }
  layout.addView(Switch(this).apply { text="Pet sounds"; isChecked=prefs.sound; setOnCheckedChangeListener { _,checked -> prefs.sound=checked } })
- layout.addView(TextView(this).apply { text="Hide and enable the pet again to apply selection." })
+ layout.addView(Switch(this).apply { text="Idle pet motion"; isChecked=prefs.motion; setOnCheckedChangeListener { _,checked -> prefs.motion=checked; sendBroadcast(Intent("com.aivishu.app.PET_STATUS").setPackage(packageName).putExtra("state","Refresh")) } })
+ layout.addView(TextView(this).apply { text="Pet menu: hold the pet. Drag in a circle or shake it, then release. For a different pet, hide and enable it again." })
  layout.addView(Button(this).apply { text="Enable torch permission"; setOnClickListener { requestPermissions(arrayOf(android.Manifest.permission.CAMERA),10) } })
  layout.addView(Button(this).apply { text="Voice commands"; setOnClickListener { startActivity(Intent(this@MainActivity,com.aivishu.app.voice.VoiceActivity::class.java)) } })
  layout.addView(Button(this).apply { text="Notification access"; setOnClickListener { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } })

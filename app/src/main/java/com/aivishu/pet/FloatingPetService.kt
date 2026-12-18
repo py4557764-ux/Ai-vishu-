@@ -30,6 +30,7 @@ class FloatingPetService: Service() {
  private var badgeParams:WindowManager.LayoutParams?=null
  private var menu:LinearLayout?=null
  private var frameTime=0L
+ private var priorMood=Mood.NORMAL
  private var registered=false
  private var live=false
  private var reaction:Reaction?=null
@@ -120,6 +121,9 @@ class FloatingPetService: Service() {
    var dt=if(frameTime==0L)1f/60f else ((t-frameTime)/1e9f).coerceIn(0f,.10f)
    frameTime=t
    while(dt>.0005f){val n=min(dt,1f/60f);sim.step(n);dt-=n}
+   val mood=sim.mood()
+   if(mood==Mood.DIZZY && priorMood!=mood)android.util.Log.i("VishuPet","pet dizzy")
+   priorMood=mood
    val x=outsideBounds.left+sim.x.toInt()-bodyParams.width/2
    val y=outsideBounds.top+sim.y.toInt()-bodyParams.height/2
    if(x!=bodyParams.x||y!=bodyParams.y){bodyParams.x=x;bodyParams.y=y;runCatching{wm.updateViewLayout(body,bodyParams)}}

@@ -71,7 +71,7 @@ jobs:
           grep -q Success pet-results/install.txt
           "$ADB" shell appops set com.aivishu.pet SYSTEM_ALERT_WINDOW allow
           "$ADB" shell am start -W -n com.aivishu.pet/.MainActivity
-          "$ADB" shell uiautomator dump
+          "$ADB" shell uiautomator dump /sdcard/window.xml
           "$ADB" pull /sdcard/window.xml pet-results/settings.xml
           python3 - <<'PY' > pet-results/button.txt
           import re, xml.etree.ElementTree as E
@@ -89,6 +89,9 @@ jobs:
           "$ADB" exec-out screencap -p > pet-results/home.png
           "$ADB" shell input swipe 96 189 96 189 850
           "$ADB" exec-out screencap -p > pet-results/menu.png
+          "$ADB" shell input tap 96 189
+          "$ADB" shell 'input motionevent DOWN 96 189; for x in 170 44 175 42 177 44 175 48 96; do input motionevent MOVE "$x" 189; done; input motionevent UP 96 189'
+          "$ADB" exec-out screencap -p > pet-results/shake.png
           "$ADB" shell input swipe 96 189 670 225 190
           "$ADB" logcat -d -s VishuPet | grep 'pet drag'
           "$ADB" logcat -d -s VishuPet | grep 'pet fling'

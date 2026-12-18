@@ -152,6 +152,32 @@ jobs:
           "$ADB" shell input keyevent 66
           reaction HELLO hello
           if ! "$ADB" logcat -d -s VishuPet | grep -F "greeting audio started"; then status=1; fi
+          for sound in LOW CHARGE FULL UNPLUG WHATSAPP INSTAGRAM; do
+            if ! "$ADB" logcat -d -s VishuPet | grep -F "reaction sound $sound"; then status=1; fi
+          done
+          "$ADB" shell am start -W -n com.aivishu.pet.next/com.aivishu.pet.MainActivity
+          "$ADB" shell uiautomator dump /sdcard/size.xml
+          "$ADB" pull /sdcard/size.xml pet-results/size.xml
+          at() {
+            python3 - "$1" "$2" <<'PY'
+          import re, sys, xml.etree.ElementTree as E
+          file,label=sys.argv[1:]
+          root=E.parse(file)
+          nodes=list(root.iter("node"))
+          node=next(n for n in nodes if n.get("content-desc")==label or n.get("text")==label)
+          x,y,x2,y2=map(int,re.findall(r"\d+",node.get("bounds")))
+          print((x+x2)//2,(y+y2)//2)
+          PY
+          }
+          read -r SX SY < <(at pet-results/size.xml 'पेट का साइज़')
+          "$ADB" shell input tap "$SX" "$SY"
+          "$ADB" shell uiautomator dump /sdcard/size-menu.xml
+          "$ADB" pull /sdcard/size-menu.xml pet-results/size-menu.xml
+          read -r LX LY < <(at pet-results/size-menu.xml 'बड़ा')
+          "$ADB" shell input tap "$LX" "$LY"
+          sleep 1
+          "$ADB" logcat -d -s VishuPet | grep -F 'pet size=128'
+          "$ADB" exec-out screencap -p > pet-results/size-large.png
           exit "$status"
       - uses: actions/upload-artifact@v4
         if: always()

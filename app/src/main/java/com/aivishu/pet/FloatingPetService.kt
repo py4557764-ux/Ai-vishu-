@@ -5,6 +5,7 @@ import android.content.*
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.*
 import android.media.AudioAttributes
@@ -46,8 +47,10 @@ class FloatingPetService: Service() {
  private var lastGreeting=-30_000L
  private var voice:MediaPlayer?=null
  private var touchPool:SoundPool?=null
- private var touchSample=0
- private var touchReady=false
+ private val samples=mutableMapOf<Int,Int>()
+ private val readySamples=mutableSetOf<Int>()
+ private var sizePct=100
+ private fun petDp(n:Int)=dp(n*sizePct/100)
  private var lastTouchSound=-1000L
  private lateinit var detector:GestureDetector
  private var tracker:VelocityTracker?=null
@@ -77,7 +80,7 @@ class FloatingPetService: Service() {
   sim.greet=true
   prepareTouchSound()
   applyAppearance()
-  bodyParams=overlay(dp(88),dp(100),false)
+  bodyParams=overlay(petDp(88),petDp(100),false)
   body=PetDrawing(this)
   body.contentDescription="Floating pet"
   body.setOnTouchListener { _, e -> handleTouch(e) }
@@ -134,7 +137,20 @@ class FloatingPetService: Service() {
  private fun applyAppearance(){
   val color=prefs.getInt("palette",0).coerceIn(0,3)
   val i=prefs.getInt("pet_kind",1).coerceIn(kinds.indices)
-  val d=density
+  sizePct=prefs.getInt("size_pct",100).takeIf{it in listOf(78,100,128)}?:100
+  val d=density*sizePct/100f
+  sim.d=d
+  if(::body.isInitialized){
+   closeMenu()
+   bodyParams.width=petDp(88)
+   bodyParams.height=petDp(100)
+   sim.x=sim.x.coerceIn(min(bodyParams.width/2f,sim.boundsW/2),max(sim.boundsW-bodyParams.width/2f,sim.boundsW/2))
+   sim.y=sim.y.coerceIn(min(bodyParams.height/2f,sim.boundsH/2),max(sim.boundsH-bodyParams.height/2f,sim.boundsH/2))
+   bodyParams.x=outsideBounds.left+sim.x.toInt()-bodyParams.width/2
+   bodyParams.y=outsideBounds.top+sim.y.toInt()-bodyParams.height/2
+   runCatching{wm.updateViewLayout(body,bodyParams)}
+   android.util.Log.i("VishuPet","pet size="+sizePct)
+  }
   sim.art=when(i){0->GemmyArt(d,color);1->BeepArt(d,color);2->KitsuArt(d,color,tails=3);3->FrostArt(d,color,axe=true);4->MochiArt(d,color,bell=true);5->CinderArt(d,color);6->MistArt(d,color);else->LotlArt(d,color)}
   sim.lines=PetLines(kinds[i])
   sim.poke()
@@ -146,7 +162,7 @@ class FloatingPetService: Service() {
    frameTime=t
    while(dt>.0005f){val n=min(dt,1f/60f);sim.step(n);dt-=n}
    val mood=sim.mood()
-   if(mood==Mood.DIZZY && priorMood!=mood)android.util.Log.i("VishuPet","pet dizzy")
+   if(mood==Mood.DIZZY && priorMood!=mood){android.util.Log.i("VishuPet","pet dizzy");playCue(R.raw.pet_gesture,"dizzy")}
    priorMood=mood
    val x=outsideBounds.left+sim.x.toInt()-bodyParams.width/2
    val y=outsideBounds.top+sim.y.toInt()-bodyParams.height/2
@@ -202,7 +218,7 @@ class FloatingPetService: Service() {
      val vy=if(fresh){if(preferSample)sampleVY else trackingY}else 0f
      sim.onDragEnd(vx,vy)
      android.util.Log.i("VishuPet","pet release speed="+hypot(vx,vy).toInt()+" action="+e.actionMasked)
-     if(hypot(vx,vy)>500f*density)android.util.Log.i("VishuPet","pet fling")
+     if(hypot(vx,vy)>500f*density){android.util.Log.i("VishuPet","pet fling");playCue(R.raw.pet_gesture,"fling")}
     }
     tracker?.recycle();tracker=null
    }
@@ -251,13 +267,13 @@ class FloatingPetService: Service() {
   reaction=r
   reactionUntil=SystemClock.uptimeMillis()+3200L
   when(r){
-   Reaction.LOW->sim.setMood(Mood.SLEEP,2.6f)
-   Reaction.CHARGE->sim.celebrate()
-   Reaction.WHATSAPP->sim.setMood(Mood.HAPPY,2.4f)
-   Reaction.INSTAGRAM->sim.setMood(Mood.LOVE,2.4f)
+   Reaction.LOW->{sim.setMood(Mood.SLEEP,2.6f);sim.burst(P_Z,3);playCue(R.raw.pet_low,r.name)}
+   Reaction.CHARGE->{sim.celebrate();playCue(R.raw.pet_charge,r.name)}
+   Reaction.WHATSAPP->{sim.setMood(Mood.HAPPY,2.4f);sim.jump(195f);playCue(R.raw.pet_whatsapp,r.name)}
+   Reaction.INSTAGRAM->{sim.setMood(Mood.LOVE,2.4f);sim.jump(145f);sim.burst(P_HEART,6);playCue(R.raw.pet_instagram,r.name)}
    Reaction.HELLO->{sim.waveHello();playGreeting()}
-   Reaction.FULL->sim.celebrate()
-   Reaction.UNPLUG->sim.waveHello()
+   Reaction.FULL->{sim.dance();sim.burst(P_SPARKLE,8);playCue(R.raw.pet_full,r.name)}
+   Reaction.UNPLUG->{sim.waveHello();playCue(R.raw.pet_unplug,r.name)}
   }
   android.util.Log.i("VishuPet","reaction "+r.name)
  }
@@ -272,18 +288,22 @@ class FloatingPetService: Service() {
    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
   touchPool=SoundPool.Builder().setMaxStreams(1).setAudioAttributes(attrs).build().apply{
    setOnLoadCompleteListener{pool,id,status->
-    if(touchPool===pool && id==touchSample && status==0)touchReady=true
+    if(touchPool===pool && status==0)readySamples.add(id)
    }
-   touchSample=load(this@FloatingPetService,R.raw.pet_plip,1)
+   for(res in listOf(R.raw.pet_plip,R.raw.pet_low,R.raw.pet_charge,R.raw.pet_full,R.raw.pet_unplug,R.raw.pet_whatsapp,R.raw.pet_instagram,R.raw.pet_gesture)){
+    samples[res]=load(this@FloatingPetService,res,1)
+   }
   }
  }
- private fun playTouchSound(){
-  if(!touchReady || !prefs.getBoolean("touch_sound",true) || !soundAllowed() || voice?.isPlaying==true)return
+ private fun playTouchSound(){playCue(R.raw.pet_plip,"tap")}
+ private fun playCue(res:Int,label:String){
+  val sample=samples[res]?:return
+  if(sample !in readySamples || !prefs.getBoolean("touch_sound",true) || !soundAllowed() || voice?.isPlaying==true)return
   val now=SystemClock.elapsedRealtime()
-  if(now-lastTouchSound<400L)return
-  if((touchPool?.play(touchSample,.32f,.32f,1,0,1f)?:0)!=0){
+  if(now-lastTouchSound<320L)return
+  if((touchPool?.play(sample,.32f,.32f,1,0,1f)?:0)!=0){
    lastTouchSound=now
-   android.util.Log.i("VishuPet","touch sound started")
+   android.util.Log.i("VishuPet",if(label=="tap")"touch sound started" else "reaction sound "+label)
   }
  }
  private fun playGreeting(){
@@ -326,12 +346,12 @@ class FloatingPetService: Service() {
    Reaction.UNPLUG->0xFF4A3688.toInt()
    null->0xFF222A3E.toInt()
   }
-  val size=dp(192).coerceAtMost(outsideBounds.width().coerceAtLeast(dp(60)))
+  val size=dp(226).coerceAtMost(outsideBounds.width().coerceAtLeast(dp(60)))
   val x=(outsideBounds.left+sim.x.toInt()-size/2).coerceIn(outsideBounds.left,(outsideBounds.right-size).coerceAtLeast(outsideBounds.left))
-  val above=outsideBounds.top+sim.y.toInt()-dp(76)
-  val y=if(above<outsideBounds.top)outsideBounds.top+sim.y.toInt()+dp(50) else above
+  val above=outsideBounds.top+sim.y.toInt()-bodyParams.height/2-dp(44)
+  val y=if(above<outsideBounds.top)outsideBounds.top+sim.y.toInt()+bodyParams.height/2+dp(4) else above
   if(badge==null){
-   val b=TextView(this).apply { textSize=14f;gravity=Gravity.CENTER;setTextColor(Color.WHITE) }
+   val b=TextView(this).apply { textSize=15f;gravity=Gravity.CENTER;setTextColor(0xFFFAFCFF.toInt());setTypeface(typeface,Typeface.BOLD);setPadding(dp(8),0,dp(8),0);maxLines=2 }
    val w=overlay(size,dp(38),true).apply{this.x=x;this.y=y}
    if(runCatching{wm.addView(b,w)}.isFailure)return
    badge=b;badgeParams=w
@@ -339,7 +359,16 @@ class FloatingPetService: Service() {
   val b=badge?:return
   if(b.text.toString()!=words){
    b.text=words
-   b.background=GradientDrawable().apply{cornerRadius=dp(18).toFloat();setColor(tint)}
+   val accent=when(r){
+    Reaction.LOW->0xFFFFA3A8.toInt()
+    Reaction.CHARGE,Reaction.FULL->0xFFBBEF83.toInt()
+    Reaction.WHATSAPP->0xFFA1F2C0.toInt()
+    Reaction.INSTAGRAM->0xFFF8A7E2.toInt()
+    Reaction.HELLO->0xFFB3DBFF.toInt()
+    Reaction.UNPLUG->0xFFD8B8FF.toInt()
+    null->0xFFA9C7FF.toInt()
+   }
+   b.background=GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,intArrayOf(tint,0xFF192239.toInt())).apply{cornerRadius=dp(17).toFloat();setStroke(dp(2),accent)}
   }
   badgeParams?.let{if(it.x!=x||it.y!=y){it.x=x;it.y=y;runCatching{wm.updateViewLayout(b,it)}}}
  }
@@ -354,7 +383,7 @@ class FloatingPetService: Service() {
    val r=LinearLayout(this)
    for((label,act) in options)r.addView(Button(this).apply{
     text=label;textSize=12f;isAllCaps=false;setPadding(0,0,0,0);minWidth=0;minimumWidth=0
-    setOnClickListener{closeMenu();act()}
+    setOnClickListener{closeMenu();playCue(R.raw.pet_gesture,"menu");act()}
    },LinearLayout.LayoutParams(0,dp(44),1f))
    box.addView(r)
   }
@@ -380,7 +409,7 @@ class FloatingPetService: Service() {
  }
  override fun onDestroy(){
   live=false
-  touchReady=false;touchPool?.release();touchPool=null
+  samples.clear();readySamples.clear();touchPool?.release();touchPool=null
   voice?.release();voice=null
   Events.pet=null;Events.appearance=null
   Choreographer.getInstance().removeFrameCallback(frame)

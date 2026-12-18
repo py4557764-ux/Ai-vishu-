@@ -9,3 +9,5 @@ Use `gradle -PpetSideBySide=true :app:assembleDebug` to build alongside 1.0 wher
 
 ## Version 1.2
 A short offline touch sound plays once per tap or double tap, with a separate toggle. It respects silent mode and Do Not Disturb. Reuse the same private signing key for subsequent APKs with this application ID.
+
+The pet can be resized live with Small, Normal, and Large settings. Status bubbles use bold text and distinct high-contrast colors. Gesture and battery/message sounds are short, offline, and respect the separate sound switch.

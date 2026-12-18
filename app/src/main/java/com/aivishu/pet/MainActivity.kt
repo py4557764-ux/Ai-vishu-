@@ -55,7 +55,7 @@ class MainActivity : Activity() {
    }
   }
   button("Hide pet"){stopService(Intent(this,FloatingPetService::class.java))}
-  card("पेट और रंग")
+  card("पेट, रंग और साइज़")
   section.addView(TextView(this).apply{text="पेट चुनें"})
   section.addView(Spinner(this).apply {
    adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,kinds)
@@ -78,6 +78,20 @@ class MainActivity : Activity() {
     }
    }
   })
+  section.addView(TextView(this).apply{text="पेट का साइज़"})
+  section.addView(Spinner(this).apply {
+   contentDescription="पेट का साइज़"
+   val sizes=listOf(78,100,128)
+   adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("छोटा","सामान्य","बड़ा"))
+   setSelection(sizes.indexOf(preferences.getInt("size_pct",100)).takeIf{it>=0}?:1)
+   onItemSelectedListener=object:AdapterView.OnItemSelectedListener {
+    override fun onNothingSelected(parent:AdapterView<*>?){}
+    override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long){
+     val size=sizes[position]
+     if(preferences.getInt("size_pct",100)!=size){preferences.edit().putInt("size_pct",size).apply();Events.appearance?.invoke()}
+    }
+   }
+  })
   fun toggle(title:String,key:String,default:Boolean) {
    section.addView(Switch(this).apply{text=title;minimumHeight=dp(42);isChecked=preferences.getBoolean(key,default);setOnCheckedChangeListener{_,on->preferences.edit().putBoolean(key,on).apply()}})
   }
@@ -86,7 +100,7 @@ class MainActivity : Activity() {
    if(target!=null)target(r) else Toast.makeText(this,"पहले floating pet चालू करो।",Toast.LENGTH_SHORT).show()
   }
   card("पेट की आवाज़")
-  toggle("टच पर हल्की आवाज़","touch_sound",true)
+  toggle("टच और रिएक्शन की हल्की आवाज़","touch_sound",true)
   card("अनलॉक ग्रीटिंग")
   toggle("अनलॉक पर पेट का हाय","unlock",true)
   toggle("बीप और आवाज़","unlock_sound",true)

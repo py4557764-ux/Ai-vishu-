@@ -17,6 +17,7 @@ internal class PetLines(private val displayName: String) {
     fun bye() = "Bye-bye!"
     fun eat() = "Yum!"
     fun special() = "Ta-da!"
+    fun special2() = if(displayName=="Lotl") "Splash!" else "Boo! ✨"
     fun work() = "Thinking…"
     companion object { val EMPTY get() = PetLines("Gemmy") }
 }

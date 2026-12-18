@@ -21,6 +21,37 @@ class PetService : Service() {
  private var registered=false
  private val ui=android.os.Handler(android.os.Looper.getMainLooper())
  private var panel:LinearLayout?=null
+ private val physics=PetMotionPhysics()
+ private var fly:android.view.Choreographer.FrameCallback?=null
+ private fun stopFlying(){
+  fly?.let { Choreographer.getInstance().removeFrameCallback(it) }
+  fly=null
+ }
+ private fun flick(view:PetView,p:WindowManager.LayoutParams,vx:Float,vy:Float){
+  stopFlying()
+  var previous=0L
+  val bounds=if(android.os.Build.VERSION.SDK_INT>=30) wm.currentWindowMetrics.bounds else android.graphics.Rect(0,0,resources.displayMetrics.widthPixels,resources.displayMetrics.heightPixels)
+  val bars=if(android.os.Build.VERSION.SDK_INT>=30)wm.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()) else null
+  val maxX=(bounds.width()-p.width-(bars?.left?:0)-(bars?.right?:0)).coerceAtLeast(0)
+  val maxY=(bounds.height()-p.height-(bars?.top?:0)-(bars?.bottom?:0)).coerceAtLeast(0)
+  val density=resources.displayMetrics.density
+  physics.launch(p.x.toFloat(),p.y.toFloat(),vx,vy,maxX.toFloat(),maxY.toFloat(),density)
+  android.util.Log.i("AI-Vishu-Test","pet fling")
+  val callback=object:Choreographer.FrameCallback{
+   override fun doFrame(t:Long){
+    if(fly!==this || pet!==view)return
+    val step=if(previous==0L)1f/60f else ((t-previous)/1e9f).coerceIn(.001f,.035f)
+    previous=t
+    val moved=physics.advance(step)
+    p.x=physics.x.toInt();p.y=physics.y.toInt()
+    if(runCatching{wm.updateViewLayout(view,p)}.isFailure){stopFlying();return}
+    if(physics.impacted){view.playImpact();android.util.Log.i("AI-Vishu-Test","pet edge bounce")}
+    if(moved)Choreographer.getInstance().postFrameCallback(this) else fly=null
+   }
+  }
+  fly=callback
+  Choreographer.getInstance().postFrameCallback(callback)
+ }
  private val closeSoon=Runnable{closePanel()}
  private fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
  private fun closePanel(){
@@ -142,10 +173,11 @@ class PetService : Service() {
  var horizontalSign=0
  var reversals=0
  var horizontalTravel=0f
+ var dragVx=0f; var dragVy=0f; var lastStepTime=0L; var shakeStarted=0L; var dizzyThisDrag=false
  val density=resources.displayMetrics.density
  v.setOnTouchListener { _,e ->
  when(e.actionMasked){
- MotionEvent.ACTION_DOWN -> { sx=e.rawX;sy=e.rawY;ox=p.x;oy=p.y;dragging=false;prevX=sx;prevY=sy;prevHeading=null;turn=0.0;travel=0f;lastDy=0f;dragStart=e.eventTime;horizontalSign=0;reversals=0;horizontalTravel=0f;closePanel();v.keepMoving=prefs.motion }
+ MotionEvent.ACTION_DOWN -> { sx=e.rawX;sy=e.rawY;ox=p.x;oy=p.y;dragging=false;prevX=sx;prevY=sy;prevHeading=null;turn=0.0;travel=0f;lastDy=0f;dragStart=e.eventTime;horizontalSign=0;reversals=0;horizontalTravel=0f;dragVx=0f;dragVy=0f;lastStepTime=e.eventTime;shakeStarted=e.eventTime;dizzyThisDrag=false;stopFlying();closePanel();v.keepMoving=prefs.motion }
  MotionEvent.ACTION_MOVE -> {
  if(!dragging && (abs(e.rawX-sx)>slop || abs(e.rawY-sy)>slop)){
  dragging=true
@@ -164,12 +196,22 @@ class PetService : Service() {
    if(abs(delta)<2.7)turn+=delta else turn=0.0
   }
   prevHeading=heading
+  val dt=(e.eventTime-lastStepTime).coerceIn(8L,145L)/1000f
+  dragVx=dragVx*.25f+(dx/dt)*.75f
+  dragVy=dragVy*.25f+(dy/dt)*.75f
+  lastStepTime=e.eventTime
   prevX=e.rawX;prevY=e.rawY;travel+=step;lastDy=dy
   if(kotlin.math.abs(dx)>7f*density && kotlin.math.abs(dx)>=kotlin.math.abs(dy)*.85f){
+   if(e.eventTime-shakeStarted>850L){shakeStarted=e.eventTime;horizontalSign=0;reversals=0;horizontalTravel=0f}
    val sign=if(dx>0)1 else -1
    if(horizontalSign!=0 && sign!=horizontalSign)reversals++
    horizontalSign=sign
    horizontalTravel+=kotlin.math.abs(dx)
+   if(reversals>=2 && horizontalTravel>=78f*density && !dizzyThisDrag){
+    dizzyThisDrag=true
+    v.showDizzy()
+    android.util.Log.i("AI-Vishu-Test","pet dizzy")
+   }
   }
   v.followDrag(dx,dy)
  }
@@ -183,8 +225,14 @@ class PetService : Service() {
   val returning=e.actionMasked==MotionEvent.ACTION_UP && e.eventTime-dragStart<=3000 &&
    abs(turn)>=4.5 && travel>=65f*density && hypot(e.rawX-sx,e.rawY-sy)<=travel*.48f
   val landing=e.actionMasked==MotionEvent.ACTION_UP && e.rawY-sy>=45f*density && lastDy>0f
-  val shook=e.actionMasked==MotionEvent.ACTION_UP && e.eventTime-dragStart<2800L && reversals>=2 && horizontalTravel>=85f*density
-  v.playMotion(if(returning||shook)"spin" else if(landing)"land" else "")
+  val shook=e.actionMasked==MotionEvent.ACTION_UP && dizzyThisDrag
+  val fast=e.actionMasked==MotionEvent.ACTION_UP && e.eventTime-lastStepTime<=125L && hypot(dragVx,dragVy)>=480f*density
+  if(returning||shook){
+   v.playMotion("spin","चक्कर!");android.util.Log.i("AI-Vishu-Test","pet spin release")
+  }else if(landing && !fast){
+   v.playMotion("land");android.util.Log.i("AI-Vishu-Test","pet land")
+  }else v.playMotion("")
+  if(fast)flick(v,p,dragVx,dragVy)
  }
  }
  if(!dragging) gestures.onTouchEvent(e)
@@ -193,5 +241,5 @@ class PetService : Service() {
  try { wm.addView(v,p); pet=v; val filter=android.content.IntentFilter().apply { addAction(Intent.ACTION_USER_PRESENT); addAction("com.aivishu.app.PET_NOTIFICATION"); addAction("com.aivishu.app.PET_STATUS") }; if(android.os.Build.VERSION.SDK_INT>=33) registerReceiver(events,filter,android.content.Context.RECEIVER_NOT_EXPORTED) else registerReceiver(events,filter); registered=true } catch(e: Exception) { stopSelf() }
  return START_NOT_STICKY
  }
- override fun onDestroy() { closePanel(); if(registered) unregisterReceiver(events); pet?.let { runCatching { wm.removeView(it) } }; pet=null; sounds.release(); super.onDestroy() }
+ override fun onDestroy() { stopFlying(); closePanel(); if(registered) unregisterReceiver(events); pet?.let { runCatching { wm.removeView(it) } }; pet=null; sounds.release(); super.onDestroy() }
 }

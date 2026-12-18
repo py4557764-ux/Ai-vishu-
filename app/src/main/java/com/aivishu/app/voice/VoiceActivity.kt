@@ -48,9 +48,20 @@ class VoiceActivity: Activity() {
  listOf("youtube","यूट्यूब").any{s.contains(it)} -> launch("com.google.android.youtube")
  listOf("whatsapp","व्हाट्सएप","व्हाट्सऐप").any{s.contains(it)} -> launch("com.whatsapp")
  listOf("instagram","इंस्टाग्राम").any{s.contains(it)} -> launch("com.instagram.android")
- else -> reply("यह कमांड अभी उपलब्ध नहीं है")
+ else -> askAI(raw)
  }
  } catch(e:Exception){reply("यह काम नहीं हो पाया")}
+ }
+ private fun askAI(raw:String){
+ val settings=KeyStoreSettings(this)
+ val key=settings.read()
+ if(key.isBlank()){reply("Gemini settings में API key जोड़ें");return}
+ if(raw.isBlank())return
+ Toast.makeText(this,"Gemini is thinking…",Toast.LENGTH_SHORT).show()
+ Thread {
+ val result=runCatching { GeminiClient().ask(key,settings.model,"You are AI Vishu. Reply briefly in the user's language. Do not claim to execute phone commands. User: "+raw) }.getOrElse { "Gemini से जवाब नहीं मिला। API key, model और इंटरनेट जांचें।" }
+ runOnUiThread { if(!isFinishing && !isDestroyed) reply(result) }
+ }.start()
  }
  private fun launch(pkg:String){ val i=packageManager.getLaunchIntentForPackage(pkg); if(i!=null) startActivity(i) else reply("ऐप उपलब्ध नहीं है") }
  private fun reply(s:String){Toast.makeText(this,s,Toast.LENGTH_SHORT).show(); if(ready) tts?.speak(s,TextToSpeech.QUEUE_FLUSH,null,"reply")}

@@ -14,7 +14,7 @@ internal object Events {
  var pet: ((Reaction)->Unit)? = null
  var appearance: (() -> Unit)? = null
 }
-internal fun android.content.Context.prefs() = getSharedPreferences("pet",MODE_PRIVATE)
+internal fun android.content.Context.prefs() = getSharedPreferences("pet",android.content.Context.MODE_PRIVATE)
 
 class MainActivity : Activity() {
  private var pending=false
